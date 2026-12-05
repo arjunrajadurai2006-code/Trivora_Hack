@@ -120,8 +120,6 @@ class AdaptionInferenceClient:
                 kwargs["instructions"] = instructions
             if previous_response_id:
                 kwargs["previous_response_id"] = previous_response_id
-            if organization_id:
-                kwargs["x_organization_id"] = organization_id
 
             resp = await client.responses.create(**kwargs)
             latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
@@ -182,8 +180,9 @@ class AdaptionInferenceClient:
                     {"role": "user", "content": prompt},
                 ],
                 response_format={"type": "json_object"},
+                reasoning_effort="low",
                 temperature=temperature,
-                max_completion_tokens=max_tokens,
+                max_completion_tokens=max(4096, max_tokens),
             )
             latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
             content = ""

@@ -6,6 +6,7 @@ import os
 import sys
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,13 +15,34 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-os.environ.setdefault("ENVIRONMENT", "test")
-os.environ.setdefault("ADAPTION_MODEL", "deepseek-v4-flash")
-os.environ.setdefault("ADAPTION_BASE_URL", "https://api.prod.adaptionlabs.ai")
+os.environ["ENVIRONMENT"] = "test"
 
 from configuration.security import AuthenticatedUser, get_current_user
-from configuration.settings import get_settings
+from configuration.settings import Settings, get_settings
 from main import create_app
+
+
+@pytest.fixture(autouse=True)
+def isolated_test_settings():
+    """Ensure unit tests never leak live credentials from backend/.env."""
+    test_cfg = Settings(
+        _env_file=None,
+        environment="test",
+        adaption_api_key=None,
+        adaption_model="deepseek-v4-flash",
+        adaption_base_url="https://api.prod.adaptionlabs.ai",
+        supabase_url=None,
+        supabase_publishable_key=None,
+        supabase_secret_key=None,
+        supabase_db_url=None,
+    )
+    get_settings.cache_clear()
+    with (
+        patch("configuration.settings.get_settings", return_value=test_cfg),
+        patch("main.get_settings", return_value=test_cfg),
+    ):
+        yield test_cfg
+    get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -45,18 +67,19 @@ def test_user(org_a_id: uuid.UUID) -> AuthenticatedUser:
 
 
 @pytest.fixture
-def app_client(test_user: AuthenticatedUser) -> TestClient:
-    get_settings.cache_clear()
+def app_client(test_user: AuthenticatedUser, isolated_test_settings: Settings) -> TestClient:
     app = create_app()
     app.dependency_overrides[get_current_user] = lambda: test_user
+    app.dependency_overrides[get_settings] = lambda: isolated_test_settings
     with TestClient(app) as client:
         yield client
     app.dependency_overrides.clear()
 
 
 @pytest.fixture
-def unauthenticated_client() -> TestClient:
-    get_settings.cache_clear()
+def unauthenticated_client(isolated_test_settings: Settings) -> TestClient:
     app = create_app()
+    app.dependency_overrides[get_settings] = lambda: isolated_test_settings
     with TestClient(app) as client:
         yield client
+    app.dependency_overrides.clear()

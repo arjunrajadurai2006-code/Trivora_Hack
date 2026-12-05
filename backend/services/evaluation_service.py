@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -133,7 +134,16 @@ class EvaluationService:
                     )
                     actual_output = inf.text
                     llm_ms = inf.latency_ms
-                    cited_docs = [r["filename"] for r in retrieved[:2]]
+                    if "could not find sufficient supporting information" in actual_output.lower():
+                        cited_docs = []
+                    else:
+                        cited_indices = [int(m) for m in re.findall(r"\[(\d+)\]", actual_output)]
+                        mapped = [
+                            retrieved[idx - 1]["filename"]
+                            for idx in cited_indices
+                            if 1 <= idx <= len(retrieved)
+                        ]
+                        cited_docs = list(dict.fromkeys(mapped)) or [r["filename"] for r in retrieved[:2]]
                 except Exception as exc:
                     error_msg = str(exc)
                     actual_output = retrieved[0]["content"][:400]
@@ -152,7 +162,7 @@ class EvaluationService:
             faith = self.metrics_service.faithfulness_score(actual_output, retrieved_contexts)
             cit_corr = self.metrics_service.citation_correctness(cited_docs, expected_doc)
 
-            passed = (r_at_k >= 1.0 or expected_doc is None) and sem_sim >= 0.45 and cit_corr >= 1.0
+            passed = (r_at_k >= 1.0 if expected_doc is not None else True) and sem_sim >= 0.45 and cit_corr >= 1.0
             case_results.append(
                 {
                     "case_id": case.get("case_id"),

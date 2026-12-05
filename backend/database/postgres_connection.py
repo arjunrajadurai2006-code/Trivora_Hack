@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import sys
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Sequence
+
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
@@ -57,7 +62,7 @@ async def get_db_connection(
     pool = _pool or await init_postgres_pool(settings)
     if pool is None:
         raise RuntimeError("PostgreSQL database connection is not configured (SUPABASE_DB_URL missing).")
-    async with pool.connection() as conn:
+    async with pool.connection(timeout=10.0) as conn:
         if organization_id:
             async with conn.transaction():
                 await conn.execute(

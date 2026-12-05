@@ -84,7 +84,7 @@ class OrganizationalMemoryService:
             prompt=prompt,
             instructions=_EXTRACTION_INSTRUCTIONS,
             temperature=0.1,
-            max_tokens=1800,
+            max_tokens=4096,
         )
         model_tag = f"{inference.provider}:{inference.model}"
 
