@@ -12,6 +12,7 @@ class SourceCitation(BaseModel):
     document_id: UUID
     filename: str
     page_number: int | None = None
+    section_title: str | None = None
     chunk_id: UUID
     source_text: str
     project_id: UUID

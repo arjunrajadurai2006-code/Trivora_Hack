@@ -1,7 +1,14 @@
 .env
 .env.*
+!.env.example
 !backend/.env.example
+!frontend/.env.example
 backend/.venv/
+frontend/node_modules/
+frontend/.next/
+frontend/.env*.local
+frontend/echo-intelligence-share.zip
+._*
 __pycache__/
 *.py[cod]
 .pytest_cache/

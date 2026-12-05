@@ -103,3 +103,23 @@ async def test_conversation_bounded_context(test_user: AuthenticatedUser) -> Non
         )
     assert resp.provider_used == "adaption"
     assert resp.model_used == "deepseek-v4-flash"
+
+
+async def test_rag_handles_greetings_without_abstention(org_a_id: uuid.UUID) -> None:
+    rag = RAGAnswerService()
+    mock_inf = InferenceResult(
+        text="Hello! I'm Echo Intelligence. Ask me about your projects, architecture decisions, or incidents.",
+        model="deepseek-v4-flash",
+        provider="adaption",
+        latency_ms=45.0,
+        response_id="resp_greet",
+        usage={"total_tokens": 25},
+    )
+    with patch.object(rag.router, "generate_text", new=AsyncMock(return_value=mock_inf)):
+        result = await rag.answer_question(organization_id=org_a_id, query="hey")
+
+    assert result["is_greeting"] is True
+    assert result["evidence_sufficient"] is True
+    assert result["citations"] == []
+    assert "Echo" in result["answer"] or "Hello" in result["answer"]
+    assert rag._classify_conversational_opening("Hey, what caused INC-412?") is None

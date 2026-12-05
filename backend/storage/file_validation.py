@@ -7,12 +7,16 @@ from pathlib import Path
 
 from fastapi import HTTPException, status
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".csv", ".json"}
 ALLOWED_MIME_TYPES = {
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "text/plain",
     "text/markdown",
+    "text/csv",
+    "application/csv",
+    "application/json",
+    "text/json",
     "application/octet-stream",
 }
 
@@ -84,6 +88,8 @@ def validate_upload_file(
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ".txt": "text/plain",
         ".md": "text/markdown",
+        ".csv": "text/csv",
+        ".json": "application/json",
     }[ext]
 
     return ValidatedFile(

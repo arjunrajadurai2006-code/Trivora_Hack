@@ -10,7 +10,8 @@ from contextlib import asynccontextmanager
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -27,6 +28,7 @@ from api import (
     health_routes,
     memory_routes,
     notification_routes,
+    portal_routes,
     search_routes,
 )
 from configuration.logging_config import configure_logging
@@ -60,16 +62,34 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.state.limiter = limiter
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins_list,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "x-organization-id"],
+    )
     app.add_middleware(SlowAPIMiddleware)
+
+    @app.exception_handler(HTTPException)
+    async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse:
+        msg = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "error": msg},
+            headers=getattr(exc, "headers", None),
+        )
 
     @app.exception_handler(RateLimitExceeded)
     async def rate_limit_handler(_: Request, __: RateLimitExceeded) -> JSONResponse:
-        return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded. Please retry later."})
+        return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded. Please retry later.", "error": "Rate limit exceeded. Please retry later."})
 
     @app.exception_handler(Exception)
     async def safe_unhandled_exception(_: Request, exc: Exception) -> JSONResponse:
         logger.exception("Unhandled server exception: %s", type(exc).__name__)
-        return JSONResponse(status_code=500, content={"detail": "Internal server error."})
+        return JSONResponse(status_code=500, content={"detail": "Internal server error.", "error": "Internal server error."})
+
+    app.include_router(portal_routes.router, prefix="/api")
 
     prefix = settings.api_v1_prefix
     for route_module in (

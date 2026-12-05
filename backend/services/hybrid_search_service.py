@@ -27,6 +27,7 @@ class HybridSearchService:
         organization_id: UUID | str,
         query: str,
         project_id: UUID | None = None,
+        allowed_project_ids: list[str] | None = None,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
         top_k: int = 8,
@@ -37,7 +38,7 @@ class HybridSearchService:
         query_vec, embed_ms = self.embedding_service.embed_query(query)
         pg_vec = vector_to_pg_literal(query_vec)
 
-        candidate_limit = max(top_k * 2, top_k) if rerank else top_k
+        candidate_limit = max(top_k * 3, top_k) if (rerank or allowed_project_ids is not None) else top_k
         retrieval_start = time.perf_counter()
         rows = await execute_query(
             """
@@ -64,6 +65,7 @@ class HybridSearchService:
         )
         retrieval_ms = round((time.perf_counter() - retrieval_start) * 1000.0, 2)
 
+        allowed_set = {str(p) for p in allowed_project_ids} if allowed_project_ids is not None else None
         hits = [
             SearchHit(
                 chunk_id=UUID(str(r["chunk_id"])),
@@ -79,10 +81,13 @@ class HybridSearchService:
                 combined_score=float(r.get("combined_score") or 0.0),
             )
             for r in rows
+            if allowed_set is None or str(r["project_id"]) in allowed_set
         ]
 
         if rerank and hits:
             hits = self.rerank_hits(query, hits)[:top_k]
+        elif allowed_set is not None:
+            hits = hits[:top_k]
 
         return HybridSearchResponse(
             query=query,
@@ -94,17 +99,27 @@ class HybridSearchService:
 
     @staticmethod
     def rerank_hits(query: str, hits: list[SearchHit]) -> list[SearchHit]:
-        """Apply deterministic term-coverage + section-heading boost reranking."""
+        """Apply deterministic term-coverage + section-heading boost + multi-document diversity."""
         query_terms = {t for t in re.findall(r"[a-zA-Z0-9_]{3,}", query.lower())}
         if not query_terms:
             return hits
 
-        reranked: list[SearchHit] = []
+        scored: list[SearchHit] = []
         for hit in hits:
             text_lower = f"{hit.section_title or ''} {hit.content}".lower()
             overlap = sum(1 for term in query_terms if term in text_lower) / len(query_terms)
             boosted = round(0.80 * hit.combined_score + 0.20 * overlap, 6)
-            reranked.append(hit.model_copy(update={"combined_score": boosted}))
+            scored.append(hit.model_copy(update={"combined_score": boosted}))
 
-        reranked.sort(key=lambda h: h.combined_score, reverse=True)
-        return reranked
+        scored.sort(key=lambda h: h.combined_score, reverse=True)
+        # Promote diverse documents first while keeping high relevance order
+        first_per_doc: list[SearchHit] = []
+        remaining: list[SearchHit] = []
+        seen_docs: set[UUID] = set()
+        for h in scored:
+            if h.document_id not in seen_docs:
+                seen_docs.add(h.document_id)
+                first_per_doc.append(h)
+            else:
+                remaining.append(h)
+        return first_per_doc + remaining

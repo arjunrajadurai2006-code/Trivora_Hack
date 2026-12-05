@@ -144,13 +144,39 @@ async def process_document_job(
                 statement_text=extracted.full_text[:2500],
             )
 
+        raw_entities = memory_res.get("entities") if isinstance(memory_res.get("entities"), dict) else {}
+        extracted_summary = ""
+        if isinstance(memory_res.get("decisions"), list) and memory_res["decisions"]:
+            first_dec = memory_res["decisions"][0]
+            if isinstance(first_dec, dict):
+                extracted_summary = str(first_dec.get("summary") or first_dec.get("title") or "")
+        if not extracted_summary and extracted.full_text:
+            extracted_summary = extracted.full_text[:280].strip()
+
+        enriched_meta = {
+            "entities": raw_entities,
+            "decisions_count": len(memory_res.get("decisions", [])) if isinstance(memory_res.get("decisions"), list) else 0,
+            "events_count": len(memory_res.get("events", [])) if isinstance(memory_res.get("events"), list) else 0,
+        }
+
         await execute_statement(
             """
             UPDATE documents
-            SET status = 'completed', page_count = %s, error_message = NULL, updated_at = NOW()
+            SET status = 'completed',
+                page_count = %s,
+                summary = COALESCE(NULLIF(TRIM(summary), ''), %s),
+                metadata = COALESCE(metadata, '{}'::jsonb) || %s::jsonb,
+                error_message = NULL,
+                updated_at = NOW()
             WHERE id = %s AND organization_id = %s
             """,
-            (extracted.page_count, str(document_id), str(organization_id)),
+            (
+                extracted.page_count,
+                extracted_summary,
+                json.dumps(enriched_meta),
+                str(document_id),
+                str(organization_id),
+            ),
             organization_id=str(organization_id),
         )
         if job_id:

@@ -76,8 +76,22 @@ class Settings(BaseSettings):
     evaluation_dataset_path: str = str(PROJECT_ROOT / "evaluation_results" / "echo_eval_dataset.jsonl")
     evaluation_output_path: str = str(PROJECT_ROOT / "evaluation_results")
 
-    # Optional Queue / Cache
+    # Optional Queue / Cache & Frontend Integration
     redis_url: str | None = None
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    session_secret: str | None = None
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def resolved_session_secret(self) -> str:
+        if self.session_secret and len(self.session_secret) >= 32:
+            return self.session_secret
+        import hashlib
+        seed = self.supabase_secret_key or self.adaption_api_key or "project-echo-dev-ephemeral-seed"
+        return hashlib.sha256(f"echo-session:{seed}".encode("utf-8")).hexdigest()
 
     @property
     def resolved_model_cache_dir(self) -> Path:

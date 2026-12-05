@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import io
+import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +44,10 @@ class DocumentExtractionService:
             return self._extract_docx(filename, payload)
         if ext in {".txt", ".md"}:
             return self._extract_text(filename, payload)
+        if ext == ".csv":
+            return self._extract_csv(filename, payload)
+        if ext == ".json":
+            return self._extract_json(filename, payload)
         raise ValueError(f"Unsupported file extension for extraction: {ext}")
 
     def _extract_pdf(self, filename: str, payload: bytes) -> ExtractedDocument:
@@ -120,6 +126,37 @@ class DocumentExtractionService:
     def _extract_text(self, filename: str, payload: bytes) -> ExtractedDocument:
         decoded = payload.decode("utf-8", errors="replace")
         cleaned = clean_extracted_text(decoded)
+        pages = [ExtractedPage(page_number=1, text=cleaned)] if cleaned else []
+        return ExtractedDocument(
+            filename=filename,
+            full_text=cleaned,
+            pages=pages,
+            page_count=1,
+            ocr_pages=0,
+        )
+
+    def _extract_csv(self, filename: str, payload: bytes) -> ExtractedDocument:
+        decoded = payload.decode("utf-8", errors="replace")
+        rows = list(csv.reader(io.StringIO(decoded)))
+        lines = [" | ".join(cell.strip() for cell in row if cell.strip()) for row in rows]
+        cleaned = clean_extracted_text("\n".join(line for line in lines if line))
+        pages = [ExtractedPage(page_number=1, text=cleaned)] if cleaned else []
+        return ExtractedDocument(
+            filename=filename,
+            full_text=cleaned,
+            pages=pages,
+            page_count=1,
+            ocr_pages=0,
+        )
+
+    def _extract_json(self, filename: str, payload: bytes) -> ExtractedDocument:
+        decoded = payload.decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(decoded)
+            formatted = json.dumps(parsed, indent=2, ensure_ascii=False)
+        except Exception:
+            formatted = decoded
+        cleaned = clean_extracted_text(formatted)
         pages = [ExtractedPage(page_number=1, text=cleaned)] if cleaned else []
         return ExtractedDocument(
             filename=filename,
