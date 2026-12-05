@@ -1,0 +1,33 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: project-echo-api
+    env_file:
+      - .env
+    environment:
+      MODEL_CACHE_DIR: /app/model_cache
+      EVALUATION_OUTPUT_PATH: /app/evaluation_results
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../model_cache:/app/model_cache
+      - ../evaluation_results:/app/evaluation_results
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: project-echo-worker
+    command: ["python", "-m", "background_jobs.retry_failed_jobs"]
+    env_file:
+      - .env
+    environment:
+      MODEL_CACHE_DIR: /app/model_cache
+      EVALUATION_OUTPUT_PATH: /app/evaluation_results
+    volumes:
+      - ../model_cache:/app/model_cache
+      - ../evaluation_results:/app/evaluation_results
+    restart: unless-stopped

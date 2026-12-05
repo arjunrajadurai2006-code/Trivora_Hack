@@ -1,0 +1,20 @@
+PROJECT ECHO SAMPLE DATA - MEETING NOTES
+Document Title: Q3 Architecture & Platform Sync Meeting Notes
+Project: Project Phoenix (Core Billing & Payments Platform)
+Date: 2025-11-14
+Author: Priya Nair (Principal Platform Architect)
+Attendees: Priya Nair, Marcus Chen, Elena Rostova, DevOps Team
+
+1. Authentication & Token Validation Decision
+- Decision: Migrate all internal service-to-service APIs from shared static API keys to short-lived RS256 JWTs issued by Supabase Auth with 15-minute expiration.
+- Reasoning: Static API keys lacked per-tenant auditability and caused compliance warnings during SOC2 prep.
+- Alternatives Considered: mTLS certificates (rejected due to operational rotation overhead across 14 microservices); OAuth2 opaque introspection (rejected due to extra 18ms latency per hop).
+
+2. Caching & Gateway Timeout Policy (Billing Endpoints)
+- Decision: Disable Redis response caching on all `/billing/invoices` and `/payments/charge` endpoints, and enforce a strict 15-second upstream API gateway timeout.
+- Reasoning: Stale cached balances caused double-charge retries during Q2 incident INC-204. Long timeouts held worker threads open and cascaded failures.
+- Owner: Marcus Chen (Staff Backend Engineer).
+
+3. Action Items
+- Elena Rostova to document the PostgreSQL connection pool sizing incident in the post-mortem report before Nov 20.
+- Platform team to standardize FastAPI + SQLAlchemy async pool settings across all Python services.

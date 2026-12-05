@@ -1,0 +1,24 @@
+PROJECT ECHO SAMPLE DATA - PROJECT REPORT
+Document Title: Project Phoenix Q4 Production Readiness & Gateway Tuning Report
+Project: Project Phoenix (Core Billing & Payments Platform)
+Date: 2026-01-19
+Author: Marcus Chen (Staff Backend Engineer)
+Team: Core Platform & Reliability Engineering
+
+Executive Summary
+Following Q4 traffic growth (3.4x peak webhook volume), Project Phoenix underwent gateway and caching adjustments to support batch invoice exports.
+
+Configuration Updates Implemented
+1. Upstream API Gateway Timeout Update:
+   Contrary to the November 2025 15-second limit, the upstream API gateway timeout for `/billing/invoices` batch export endpoints was increased to 120 seconds, and Redis response caching was re-enabled with a 300-second TTL for read-only invoice summaries.
+   Note: The billing team requested this change to stop 504 Gateway Timeout errors on enterprise accounts with >50,000 line items.
+
+2. Tech Stack Dependencies
+- Runtime: Python 3.12, FastAPI 0.115, Uvicorn
+- Database: Supabase PostgreSQL 15 with pgvector 0.7
+- Cache: Redis 7.2
+- Primary LLM Provider: Google Gemini API (gemini-2.5-flash) for automated invoice anomaly summaries.
+
+3. Known Risks
+- Long-running batch queries still hold database connections if asynchronous background workers are bypassed.
+- Project Orion is adopting the same FastAPI + Supabase PostgreSQL stack in Q1 2026 and should review our connection pooling lessons.

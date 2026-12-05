@@ -1,0 +1,21 @@
+PROJECT ECHO SAMPLE DATA - HISTORICAL TECHNICAL ISSUE
+Document Title: Post-Mortem INC-412: PostgreSQL Connection Pool Exhaustion & Prepared Statement Failures
+Project: Project Phoenix (Core Billing & Payments Platform)
+Date: 2025-11-18
+Author: Elena Rostova (Senior Database Reliability Engineer)
+Severity: SEV-1 (47 minutes production degradation)
+
+Incident Summary
+During peak webhook bursts (1,800 req/s), Project Phoenix's FastAPI backend began throwing:
+- `psycopg.OperationalError: connection timeout expired`
+- `FATAL: remaining connection slots are reserved for non-replication superuser connections`
+- `psycopg.errors.DuplicatePreparedStatement: prepared statement "_pg3_0" already exists`
+
+Root Cause Analysis
+1. Each Uvicorn worker opened an unbounded SQLAlchemy/psycopg connection pool (pool_size=25, max_overflow=30) across 8 container replicas, totaling up to 440 simultaneous PostgreSQL connections against a Supabase instance capped at 200 direct connections.
+2. When switched to the Supabase Transaction Pooler (PgBouncer on port 6543), psycopg3's automatic server-side prepared statements collided across pooled transactions because PgBouncer in transaction mode multiplexes backend connections across clients.
+3. Missing `statement_timeout` allowed stalled vector/full-text queries to remain idle-in-transaction for >10 minutes.
+
+Impact
+- 14% of webhook ingestion requests failed with HTTP 500.
+- Background document jobs backed up in pending state.

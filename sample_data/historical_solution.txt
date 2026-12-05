@@ -1,0 +1,23 @@
+PROJECT ECHO SAMPLE DATA - HISTORICAL SOLUTION
+Document Title: Resolution Runbook SOL-412: Fixing Postgres Pool Saturation & PgBouncer Prepared Statement Collisions
+Project: Project Phoenix (Core Billing & Payments Platform)
+Date: 2025-11-21
+Author: Elena Rostova (Senior Database Reliability Engineer)
+Reviewed By: Priya Nair, Marcus Chen
+Related Incident: INC-412
+
+Verified Solution Steps
+1. Disable Client-Side / Automatic Prepared Statements for Transaction Pooler:
+   When connecting Python `psycopg` (v3) or SQLAlchemy to Supabase PgBouncer (port 6543, transaction mode), explicitly set `prepare_threshold=None` in psycopg connection kwargs (or `prepared_statement_cache_size=0` in asyncpg). This immediately eliminated `DuplicatePreparedStatement` errors.
+
+2. Cap Per-Worker Pool Size & Enforce Pooler Port Separation:
+   - Use port 6543 (transaction pooler) for stateless API workers with `pool_size=5`, `max_overflow=5`, `pool_timeout=10`, and `pool_recycle=300`.
+   - Reserve port 5432 (session/direct connection) strictly for schema migrations and long-lived background batch jobs.
+
+3. Enforce Query & Transaction Timeouts:
+   Set `options="-c statement_timeout=15000 -c idle_in_transaction_session_timeout=30000"` on API connections so stuck queries abort cleanly instead of starving the pool.
+
+4. Verification Results
+- Peak load re-tested at 2,400 req/s with 0 connection exhaustion errors.
+- p99 database acquisition latency dropped from 4,200ms to 11ms.
+- Recommended as a mandatory template for all future Python/FastAPI/Supabase projects.

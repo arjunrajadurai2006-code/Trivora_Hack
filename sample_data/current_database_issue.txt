@@ -1,0 +1,17 @@
+PROJECT ECHO SAMPLE DATA - CURRENT TECHNICAL ISSUE
+Document Title: Urgent Engineering Ticket ORION-88: Telemetry API Dropping Requests with Pool Timeouts & Duplicate Prepared Statements
+Project: Project Orion (Real-Time Telemetry & Sensor Ingestion Platform)
+Date: 2026-03-02
+Author: Arjun Mehta (Lead Engineer, Project Orion)
+Team: Telemetry Ingestion Team
+
+Problem Description
+Our new FastAPI + psycopg3 telemetry ingestion service on Supabase PostgreSQL started failing intermittently whenever sensor batch uploads spike above 900 req/s.
+
+Observed Symptoms & Errors
+1. API pods log `connection timeout expired` and `remaining connection slots are reserved for non-replication superuser connections`.
+2. After switching our connection string to Supabase pooler port 6543, we immediately began seeing `DuplicatePreparedStatement: prepared statement already exists` errors across concurrent async requests.
+3. Several background aggregation queries hang for minutes, blocking new API requests from acquiring a database connection.
+
+Current Status
+Unresolved. The Telemetry Ingestion Team is considering migrating off Supabase PostgreSQL or adding a custom Redis queue proxy, which would delay the Q1 launch by 3 weeks. Looking for guidance on whether any team has seen or solved this pooler/psycopg issue internally.

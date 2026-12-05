@@ -1,0 +1,15 @@
+.env
+.env.*
+!backend/.env.example
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+model_cache/*
+!model_cache/.gitkeep
+evaluation_results/*
+!evaluation_results/.gitkeep
+*.log
+*.safetensors
+*.bin
+*.tgz
