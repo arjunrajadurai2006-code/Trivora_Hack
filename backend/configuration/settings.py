@@ -95,8 +95,17 @@ class Settings(BaseSettings):
 
     @property
     def resolved_model_cache_dir(self) -> Path:
-        raw = Path(self.model_cache_dir)
-        return raw if raw.is_absolute() else (BACKEND_DIR / raw).resolve()
+        raw_str = (self.model_cache_dir or "").strip()
+        raw = Path(raw_str) if raw_str else (BACKEND_DIR / "model_cache")
+        resolved = raw if raw.is_absolute() else (BACKEND_DIR / raw).resolve()
+
+        # Inside Docker (/app), PROJECT_ROOT is '/' so defaults or '../model_cache'
+        # resolve to '/model_cache' (unwritable for non-root user). Redirect to /app/model_cache.
+        if resolved == Path("/model_cache") and (
+            BACKEND_DIR == Path("/app") or (BACKEND_DIR / "model_cache").exists()
+        ):
+            return (BACKEND_DIR / "model_cache").resolve()
+        return resolved
 
     @property
     def resolved_evaluation_output_dir(self) -> Path:
@@ -125,6 +134,21 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 f"Missing mandatory production environment variables: {', '.join(missing)}"
             )
+
+        cache_dir = self.resolved_model_cache_dir
+        cache_writable = False
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            probe = cache_dir / ".write_probe"
+            probe.touch()
+            probe.unlink(missing_ok=True)
+            cache_writable = True
+        except OSError as exc:
+            if self.environment == "production":
+                raise RuntimeError(
+                    f"Model cache directory '{cache_dir}' is not writable: {type(exc).__name__}: {exc}"
+                ) from exc
+
         return {
             "environment": self.environment,
             "primary_ai_provider": self.ai_primary_provider,
@@ -132,6 +156,8 @@ class Settings(BaseSettings):
             "adaption_configured": bool(self.adaption_api_key),
             "supabase_configured": bool(self.supabase_url and self.supabase_secret_key),
             "postgres_configured": bool(self.supabase_db_url),
+            "model_cache_dir": str(cache_dir),
+            "model_cache_writable": cache_writable,
             "missing_mandatory": missing,
         }
 

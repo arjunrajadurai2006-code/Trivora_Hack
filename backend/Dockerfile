@@ -25,7 +25,8 @@ COPY . /app
 
 RUN mkdir -p /app/model_cache /app/evaluation_results && \
     useradd -m -u 10001 echo && \
-    chown -R echo:echo /app
+    chown -R echo:echo /app /app/model_cache /app/evaluation_results && \
+    chmod 755 /app/model_cache /app/evaluation_results
 USER echo
 
 EXPOSE 8000
