@@ -144,19 +144,20 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="w-full space-y-5">
       <PageHeader
+        className="mb-0"
         title="Settings"
         description="Manage your notification preferences and, for administrators, organization-wide settings."
       />
 
       {statusMsg && (
         <Alert
-          className={`mb-6 ${
+          className={
             statusMsg.type === 'success'
               ? 'border-success/40 bg-success/10 text-success'
               : 'border-destructive/50 bg-destructive/10 text-destructive'
-          }`}
+          }
         >
           {statusMsg.type === 'success' ? (
             <CheckCircle2 className="h-4 w-4" />
@@ -167,118 +168,122 @@ export default function SettingsPage() {
         </Alert>
       )}
 
-      <div className="space-y-6">
-        <SectionCard
-          title="Organization"
-          description={
-            user?.isDemo
-              ? 'Read-only in Demo Mode. Sensitive organization-wide changes are disabled.'
-              : isAdmin
-                ? 'Displayed across the workspace. Editable by administrators.'
-                : 'Read-only for your role. Contact an administrator to update organization settings.'
-          }
-          action={
-            !canEditOrgSettings && (
-              <Badge variant="outline" className="gap-1 text-[10px] text-muted-foreground">
-                <Lock className="h-3 w-3" /> {user?.isDemo ? 'Locked in Demo' : 'Admin only'}
-              </Badge>
-            )
-          }
-        >
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="org-name">Organization name</Label>
-              <Input
-                id="org-name"
-                value={orgName}
-                onChange={(e) => setOrgName(e.target.value)}
-                disabled={!canEditOrgSettings || loading || saving}
-              />
-            </div>
-          </div>
-        </SectionCard>
-
-        <SectionCard title="Notifications" description="Personal delivery preferences stored per user.">
-          <div className="space-y-5">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="text-sm font-medium">Forgotten knowledge alerts</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  Notify when a historical solution strongly matches a current issue.
-                </p>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+        <div className="space-y-5 lg:col-span-5">
+          <SectionCard
+            title="Organization"
+            description={
+              user?.isDemo
+                ? 'Read-only in Demo Mode. Sensitive organization-wide changes are disabled.'
+                : isAdmin
+                  ? 'Displayed across the workspace. Editable by administrators.'
+                  : 'Read-only for your role. Contact an administrator to update organization settings.'
+            }
+            action={
+              !canEditOrgSettings && (
+                <Badge variant="outline" className="gap-1 text-[10px] text-muted-foreground">
+                  <Lock className="h-3 w-3" /> {user?.isDemo ? 'Locked in Demo' : 'Admin only'}
+                </Badge>
+              )
+            }
+          >
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="org-name">Organization name</Label>
+                <Input
+                  id="org-name"
+                  value={orgName}
+                  onChange={(e) => setOrgName(e.target.value)}
+                  disabled={!canEditOrgSettings || loading || saving}
+                />
               </div>
-              <Switch
-                checked={alertsOn}
-                onCheckedChange={setAlertsOn}
-                disabled={loading || saving}
-                aria-label="Toggle forgotten knowledge alerts"
-              />
             </div>
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="text-sm font-medium">Weekly knowledge digest</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  Email summary of new documents, decisions and discoveries.
-                </p>
-              </div>
-              <Switch
-                checked={weeklyDigest}
-                onCheckedChange={setWeeklyDigest}
-                disabled={loading || saving}
-                aria-label="Toggle weekly digest"
-              />
-            </div>
-          </div>
-        </SectionCard>
+          </SectionCard>
 
-        <SectionCard title="Integrations" description="Backend services and their current status.">
-          <ul className="space-y-4">
-            {integrations.map((it) => (
-              <li key={it.id} className="flex items-start gap-3.5 rounded-lg border border-border bg-secondary/30 p-4">
-                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-                  <it.icon className="h-4 w-4 text-primary" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium">{it.name}</p>
-                    <Badge
-                      variant="outline"
-                      className={
-                        it.status === 'connected'
-                          ? 'border-success/40 text-success text-[10px]'
-                          : it.status === 'not_configured'
-                            ? 'border-warning/40 text-warning text-[10px]'
-                            : 'border-border text-muted-foreground text-[10px]'
-                      }
-                    >
-                      {it.status === 'connected'
-                        ? 'Connected'
-                        : it.status === 'not_configured'
-                          ? 'Not configured'
-                          : 'Planned'}
-                    </Badge>
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{it.description}</p>
-                  <p className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground/70">
-                    <KeyRound className="h-3 w-3" /> {it.note}
+          <SectionCard title="Notifications" description="Personal delivery preferences stored per user.">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-medium">Forgotten knowledge alerts</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Notify when a historical solution strongly matches a current issue.
                   </p>
                 </div>
-              </li>
-            ))}
-          </ul>
-        </SectionCard>
+                <Switch
+                  checked={alertsOn}
+                  onCheckedChange={setAlertsOn}
+                  disabled={loading || saving}
+                  aria-label="Toggle forgotten knowledge alerts"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-medium">Weekly knowledge digest</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Email summary of new documents, decisions and discoveries.
+                  </p>
+                </div>
+                <Switch
+                  checked={weeklyDigest}
+                  onCheckedChange={setWeeklyDigest}
+                  disabled={loading || saving}
+                  aria-label="Toggle weekly digest"
+                />
+              </div>
+            </div>
+          </SectionCard>
 
-        <div className="flex items-center gap-3">
-          <Button size="sm" onClick={handleSave} disabled={loading || saving}>
-            {saving ? (
-              <>
-                <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-                Saving…
-              </>
-            ) : (
-              'Save changes'
-            )}
-          </Button>
+          <div className="flex items-center gap-3">
+            <Button size="sm" onClick={handleSave} disabled={loading || saving}>
+              {saving ? (
+                <>
+                  <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+                  Saving…
+                </>
+              ) : (
+                'Save changes'
+              )}
+            </Button>
+          </div>
+        </div>
+
+        <div className="lg:col-span-7">
+          <SectionCard title="Integrations" description="Backend services and their current status.">
+            <ul className="space-y-3.5">
+              {integrations.map((it) => (
+                <li key={it.id} className="glass-subtle flex items-start gap-3.5 rounded-xl p-4">
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+                    <it.icon className="h-4 w-4 text-primary" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-medium">{it.name}</p>
+                      <Badge
+                        variant="outline"
+                        className={
+                          it.status === 'connected'
+                            ? 'border-success/40 text-success text-[10px]'
+                            : it.status === 'not_configured'
+                              ? 'border-warning/40 text-warning text-[10px]'
+                              : 'border-border text-muted-foreground text-[10px]'
+                        }
+                      >
+                        {it.status === 'connected'
+                          ? 'Connected'
+                          : it.status === 'not_configured'
+                            ? 'Not configured'
+                            : 'Planned'}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{it.description}</p>
+                    <p className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground/70">
+                      <KeyRound className="h-3 w-3" /> {it.note}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </SectionCard>
         </div>
       </div>
     </div>

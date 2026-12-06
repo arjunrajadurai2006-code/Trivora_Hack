@@ -200,7 +200,7 @@ function LoginFormContent() {
           </p>
         </div>
 
-        <div className="rounded-xl border border-border bg-card p-6 shadow-xl">
+        <div className="glass-card p-6">
           <div className="mb-5">
             <h2 className="text-lg font-semibold text-foreground">Sign in</h2>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -313,7 +313,7 @@ function LoginFormContent() {
             </Button>
           </form>
 
-          <div className="mt-5 flex items-center gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2.5 text-[11px] text-muted-foreground">
+          <div className="glass-subtle mt-5 flex items-center gap-2 rounded-xl px-3 py-2.5 text-[11px] text-muted-foreground">
             <ShieldCheck className="h-4 w-4 shrink-0 text-primary" />
             <span>
               Protected by Supabase Auth &amp; server-enforced RBAC (Admin, Manager, Employee).
@@ -324,7 +324,7 @@ function LoginFormContent() {
         {/* Quick Demo Access */}
         <section
           aria-label="Quick Demo Access"
-          className="rounded-xl border border-border bg-card p-5 shadow-xl"
+          className="glass-card p-5"
         >
           <div className="mb-3 flex items-center justify-between gap-2">
             <div>
@@ -353,9 +353,9 @@ function LoginFormContent() {
                   type="button"
                   disabled={busy}
                   onClick={() => handleDemoLogin(card.role)}
-                  className={`flex w-full items-center gap-3 rounded-lg border bg-secondary/30 p-3 text-left transition-colors hover:bg-secondary/60 disabled:cursor-not-allowed disabled:opacity-60 ${card.accentClass}`}
+                  className={`glass-subtle flex w-full items-center gap-3 rounded-xl p-3 text-left transition-all hover:border-[rgba(140,55,182,0.55)] hover:bg-[rgba(140,55,182,0.14)] disabled:cursor-not-allowed disabled:opacity-60 ${card.accentClass}`}
                 >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-card">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[rgba(201,200,221,0.18)] bg-[rgba(17,26,53,0.75)]">
                     {isLoading ? (
                       <Loader2 className="h-4 w-4 animate-spin text-primary" />
                     ) : (

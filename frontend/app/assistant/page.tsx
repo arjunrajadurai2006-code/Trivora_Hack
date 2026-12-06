@@ -352,8 +352,9 @@ export default function AssistantPage() {
   };
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-7.5rem)] max-w-7xl flex-col">
+    <div className="flex h-[calc(100vh-6.25rem)] w-full flex-col">
       <PageHeader
+        className="mb-4"
         title="AI Knowledge Assistant"
         description="Ask natural-language questions across authorized documents, transcripts, reports, decisions, and solutions."
         actions={
@@ -394,13 +395,14 @@ export default function AssistantPage() {
         </Alert>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 lg:grid-cols-4">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-4">
         {/* Conversation history */}
-        <div className="hidden lg:block">
+        <div className="hidden min-h-0 lg:flex lg:flex-col">
           <SectionCard
             title="Conversation history"
             description="Persisted per user."
-            contentClassName="p-3"
+            className="flex min-h-0 flex-1 flex-col"
+            contentClassName="min-h-0 flex-1 overflow-y-auto scrollbar-slim p-3"
           >
             {conversations.length === 0 ? (
               <p className="px-2 py-4 text-xs text-muted-foreground">
@@ -441,10 +443,10 @@ export default function AssistantPage() {
         </div>
 
         {/* Chat column */}
-        <div className="flex min-h-0 flex-col rounded-xl border border-border bg-card lg:col-span-3">
-          <div className="flex items-center justify-between border-b border-border px-5 py-3">
+        <div className="glass-card flex min-h-0 flex-col lg:col-span-3">
+          <div className="flex items-center justify-between border-b border-[rgba(201,200,221,0.14)] px-5 py-3">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[rgba(183,138,232,0.28)] bg-[rgba(140,55,182,0.18)]">
                 <Bot className="h-4 w-4 text-primary" />
               </div>
               <div>
@@ -519,10 +521,10 @@ export default function AssistantPage() {
                 </div>
               ) : messages.length === 0 ? (
                 <div className="flex gap-3">
-                  <div className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15">
+                  <div className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[rgba(183,138,232,0.3)] bg-[rgba(140,55,182,0.20)]">
                     <Bot className="h-3.5 w-3.5 text-primary" />
                   </div>
-                  <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm border border-border bg-secondary/40 p-4">
+                  <div className="glass-purple min-w-0 flex-1 rounded-2xl rounded-tl-sm p-4">
                     <p className="text-sm leading-relaxed text-foreground">
                       Ask about organizational decisions, technical discussions, past incidents, or uploaded reports. Answers are grounded strictly in retrieved evidence from your authorized projects, with page/section citations and explicit missing-evidence notices.
                     </p>
@@ -531,7 +533,7 @@ export default function AssistantPage() {
                         <button
                           key={s}
                           onClick={() => ask(s)}
-                          className="rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                          className="glass-subtle rounded-full px-3 py-1 text-xs text-[#A8B4D6] transition-colors hover:border-[rgba(35,217,245,0.45)] hover:text-[#23D9F5]"
                         >
                           {s}
                         </button>
@@ -543,7 +545,7 @@ export default function AssistantPage() {
                 messages.map((m) =>
                   m.role === 'user' ? (
                     <div key={m.id} className="flex justify-end gap-3">
-                      <div className="max-w-[75%] rounded-2xl rounded-tr-sm border border-primary/20 bg-primary/15 px-4 py-2.5">
+                      <div className="max-w-[75%] rounded-2xl rounded-tr-sm border border-[rgba(183,138,232,0.38)] bg-[linear-gradient(135deg,rgba(140,55,182,0.28),rgba(98,59,190,0.22))] px-4 py-2.5 shadow-[0_6px_20px_rgba(98,59,190,0.22)]">
                         <p className="text-sm leading-relaxed">{m.content}</p>
                       </div>
                       <div className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary">
@@ -576,7 +578,7 @@ export default function AssistantPage() {
             </div>
           </ScrollArea>
 
-          <div className="border-t border-border p-4">
+          <div className="border-t border-[rgba(201,200,221,0.14)] p-4">
             <form
               className="flex gap-2"
               onSubmit={(e) => {
@@ -642,10 +644,10 @@ function AnswerCard({
 
   return (
     <div className="flex gap-3">
-      <div className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15">
+      <div className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[rgba(183,138,232,0.3)] bg-[rgba(140,55,182,0.20)]">
         <Bot className="h-3.5 w-3.5 text-primary" />
       </div>
-      <div className="min-w-0 flex-1 space-y-3 rounded-2xl rounded-tl-sm border border-border bg-secondary/40 p-4">
+      <div className="glass-purple min-w-0 flex-1 space-y-3 rounded-2xl rounded-tl-sm p-4">
         <div className="flex items-start justify-between gap-2">
           <p className="text-sm leading-relaxed text-foreground whitespace-pre-wrap">
             {message.content}
@@ -664,7 +666,7 @@ function AnswerCard({
         </div>
 
         {facts.length > 0 && (
-          <div className="rounded-lg border border-border bg-card/70 p-3">
+          <div className="glass-subtle rounded-xl p-3">
             <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-success">
               Documented facts
             </p>
@@ -677,7 +679,7 @@ function AnswerCard({
         )}
 
         {message.ai_interpretation && (
-          <div className="rounded-lg border border-accent/30 bg-accent/5 p-3">
+          <div className="rounded-xl border border-[rgba(35,217,245,0.28)] bg-[rgba(35,217,245,0.06)] p-3">
             <p className="text-[11px] font-medium uppercase tracking-wider text-accent">
               AI interpretation
             </p>
@@ -697,7 +699,7 @@ function AnswerCard({
         )}
 
         {citations.length > 0 && (
-          <div className="rounded-lg border border-border bg-card p-3">
+          <div className="glass-subtle rounded-xl p-3">
             <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
               <BadgeCheck className="h-3.5 w-3.5 text-success" /> Verified sources ({citations.length})
             </p>
@@ -705,7 +707,7 @@ function AnswerCard({
               {citations.map((c) => (
                 <li
                   key={c.chunkId}
-                  className="rounded border border-border/70 bg-secondary/30 p-2.5 text-xs"
+                  className="rounded-lg border border-[rgba(201,200,221,0.14)] bg-[rgba(8,13,32,0.45)] p-2.5 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     {c.documentId ? (
@@ -719,7 +721,7 @@ function AnswerCard({
                             })
                             .catch(() => {});
                         }}
-                        className="flex items-center gap-1.5 font-medium text-accent hover:text-[#67E8F9] hover:underline text-left"
+                        className="flex items-center gap-1.5 font-medium text-accent hover:text-[#78E8F5] hover:underline text-left"
                       >
                         <FileText className="h-3.5 w-3.5 text-accent shrink-0" />
                         {c.documentTitle}
@@ -767,8 +769,8 @@ function AnswerCard({
                 key={f}
                 onClick={() => onAsk(f)}
                 className={cn(
-                  'rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs text-muted-foreground',
-                  'transition-colors hover:border-accent/50 hover:text-accent'
+                  'glass-subtle rounded-full px-3 py-1 text-xs text-[#A8B4D6]',
+                  'transition-colors hover:border-[rgba(35,217,245,0.45)] hover:text-[#23D9F5]'
                 )}
               >
                 {f}

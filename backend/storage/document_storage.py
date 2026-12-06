@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import re
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -26,8 +28,10 @@ class DocumentStorageService:
         document_id: UUID | str,
         filename: str,
     ) -> str:
-        """Construct tenant-isolated object key inside the private bucket."""
-        return f"{organization_id}/{project_id}/{document_id}/{filename}"
+        """Construct tenant-isolated, URL-safe object key inside the private bucket."""
+        raw_name = Path(filename.replace("\\", "/")).name
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("._") or "document"
+        return f"{organization_id}/{project_id}/{document_id}/{safe_name}"
 
     def ensure_private_bucket(self) -> dict[str, Any]:
         """Verify or create the private organizational-documents bucket."""

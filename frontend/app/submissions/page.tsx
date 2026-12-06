@@ -44,6 +44,7 @@ import {
   type SubmissionStatus,
   type SubmissionType,
 } from '@/lib/auth/rbac';
+import { extractApiError } from '@/lib/upload';
 
 interface ProjectOption {
   id: string;
@@ -96,6 +97,7 @@ export default function SubmissionsPage() {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [dialogError, setDialogError] = useState<string | null>(null);
 
   // Edit / Resubmit dialog
   const [editTarget, setEditTarget] = useState<SubmissionRow | null>(null);
@@ -120,11 +122,15 @@ export default function SubmissionsPage() {
       ]);
       const projData = await projRes.json().catch(() => ({}));
       const subData = await subRes.json().catch(() => ({}));
-      if (!subRes.ok) throw new Error(subData.error || subData.detail || 'Failed to load submissions.');
+      if (!subRes.ok) throw new Error(extractApiError(subData, 'Failed to load submissions.'));
       const loadedProjects: ProjectOption[] = projData.projects ?? [];
       setProjects(loadedProjects);
       if (loadedProjects.length > 0) {
-        setProjectId((prev) => prev || loadedProjects[0].id);
+        setProjectId((prev) =>
+          prev && loadedProjects.some((p) => p.id === prev) ? prev : loadedProjects[0].id
+        );
+      } else {
+        setProjectId('');
       }
       setSubmissions(subData.submissions ?? []);
     } catch (err) {
@@ -147,8 +153,19 @@ export default function SubmissionsPage() {
   }, [submissions, mineOnly, filterStatus, user?.id]);
 
   const handleCreate = async (status: 'DRAFT' | 'SUBMITTED') => {
-    if (!projectId || !title.trim() || !content.trim()) {
-      setErrorMsg('Project, title, and content are required.');
+    setDialogError(null);
+    const activeProjectId =
+      projectId && projects.some((p) => p.id === projectId) ? projectId : projects[0]?.id || '';
+    if (!activeProjectId) {
+      setDialogError('No authorized project available for submissions.');
+      return;
+    }
+    if (title.trim().length < 2) {
+      setDialogError('Title must be at least 2 characters.');
+      return;
+    }
+    if (content.trim().length < 5) {
+      setDialogError('Content must be at least 5 characters.');
       return;
     }
     setSubmitting(true);
@@ -158,21 +175,24 @@ export default function SubmissionsPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          projectId,
+          projectId: activeProjectId,
           type: subType,
-          title,
-          content,
+          title: title.trim(),
+          content: content.trim(),
           status,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to create submission.');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(extractApiError(data, 'Failed to create submission.'));
       setTitle('');
       setContent('');
+      setDialogError(null);
       setCreateOpen(false);
       await loadData();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Submission failed.');
+      const msg = err instanceof Error ? err.message : 'Submission failed.';
+      setDialogError(msg);
+      setErrorMsg(msg);
     } finally {
       setSubmitting(false);
     }
@@ -253,12 +273,19 @@ export default function SubmissionsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl">
+    <div className="w-full space-y-5">
       <PageHeader
+        className="mb-0"
         title="Universal Submissions & Reviews"
         description="Unified workflow across DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED and REJECTED states with preserved review history."
         actions={
-          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+          <Dialog
+            open={createOpen}
+            onOpenChange={(open) => {
+              setCreateOpen(open);
+              if (!open) setDialogError(null);
+            }}
+          >
             <DialogTrigger asChild>
               <Button size="sm" disabled={projects.length === 0}>
                 <FilePlus2 className="mr-2 h-4 w-4" /> New submission
@@ -268,10 +295,16 @@ export default function SubmissionsPage() {
               <DialogHeader>
                 <DialogTitle>Create knowledge submission</DialogTitle>
                 <DialogDescription>
-                  Save as a draft or submit directly for Manager/Admin review.
+                  Save as a draft or submit directly for Manager/Admin review and Knowledge Memory indexing.
                 </DialogDescription>
               </DialogHeader>
-              <div className="space-y-4">
+              <div className="space-y-3.5">
+                {dialogError && (
+                  <Alert variant="destructive" className="border-destructive/50 bg-destructive/10">
+                    <AlertCircle className="h-4 w-4" />
+                    <AlertDescription className="text-xs">{dialogError}</AlertDescription>
+                  </Alert>
+                )}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label>Project</Label>
@@ -325,7 +358,7 @@ export default function SubmissionsPage() {
                     rows={5}
                     value={content}
                     onChange={(e) => setContent(e.target.value)}
-                    placeholder="Enter report, update, transcript, decision rationale, problem or solution (min 10 chars)…"
+                    placeholder="Enter report, update, transcript, decision rationale, problem or solution (min 5 chars)…"
                   />
                 </div>
                 <div className="flex items-center justify-end gap-2">
@@ -358,13 +391,13 @@ export default function SubmissionsPage() {
       />
 
       {errorMsg && (
-        <Alert variant="destructive" className="mb-6 border-destructive/50 bg-destructive/10">
+        <Alert variant="destructive" className="border-destructive/50 bg-destructive/10">
           <AlertCircle className="h-4 w-4" />
           <AlertDescription className="text-xs">{errorMsg}</AlertDescription>
         </Alert>
       )}
 
-      <div className="mb-5 flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <Select value={filterStatus} onValueChange={setFilterStatus}>
           <SelectTrigger className="w-[190px]">
             <SelectValue placeholder="Filter status" />
@@ -403,7 +436,7 @@ export default function SubmissionsPage() {
             description="Create a draft, submit an update, or clear your status filter."
           />
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             {filtered.map((s) => {
               const badge = SUBMISSION_STATUS_META[s.status];
               const canEditOrResubmit =
@@ -416,7 +449,7 @@ export default function SubmissionsPage() {
               return (
                 <div
                   key={s.id}
-                  className="rounded-lg border border-border bg-secondary/30 p-4"
+                  className="glass-subtle rounded-xl p-4"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1">
@@ -568,7 +601,7 @@ export default function SubmissionsPage() {
                 : 'Update your draft or submit it for review.'}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             <div className="space-y-1.5">
               <Label>Title</Label>
               <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
@@ -621,7 +654,7 @@ export default function SubmissionsPage() {
               Approve or reject &ldquo;{reviewTarget?.title}&rdquo;. Rejections require a comment (minimum 5 characters).
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             <div className="space-y-1.5">
               <Label htmlFor="rev-notes">Review comments</Label>
               <Textarea

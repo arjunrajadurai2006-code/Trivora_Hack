@@ -211,8 +211,9 @@ export default function AdminPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl">
+    <div className="w-full space-y-5">
       <PageHeader
+        className="mb-0"
         title="Admin & Audit Console"
         description="Manage organizational users, assign RBAC roles, and inspect security audit logs."
         actions={
@@ -302,13 +303,13 @@ export default function AdminPage() {
       />
 
       {errorMsg && (
-        <Alert variant="destructive" className="mb-6 border-destructive/50 bg-destructive/10">
+        <Alert variant="destructive" className="border-destructive/50 bg-destructive/10">
           <AlertCircle className="h-4 w-4" />
           <AlertDescription className="text-xs">{errorMsg}</AlertDescription>
         </Alert>
       )}
 
-      <Tabs defaultValue="users" className="space-y-6">
+      <Tabs defaultValue="users" className="space-y-4">
         <TabsList>
           <TabsTrigger value="users">Users &amp; Roles ({users.length})</TabsTrigger>
           <TabsTrigger value="audit">Audit Logs ({logs.length})</TabsTrigger>
@@ -328,7 +329,7 @@ export default function AdminPage() {
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[780px] text-sm">
                   <thead>
-                    <tr className="border-b border-border text-left text-[11px] uppercase tracking-wider text-muted-foreground">
+                    <tr className="border-b border-[rgba(201,200,221,0.14)] text-left text-[11px] uppercase tracking-wider text-muted-foreground">
                       <th className="px-5 py-3 font-medium">User</th>
                       <th className="px-4 py-3 font-medium">Department</th>
                       <th className="px-4 py-3 font-medium">Projects</th>
@@ -341,7 +342,7 @@ export default function AdminPage() {
                     {users.map((u) => {
                       const isSelf = u.id === user?.id;
                       return (
-                        <tr key={u.id} className="border-b border-border/60 last:border-0">
+                        <tr key={u.id} className="border-b border-[rgba(201,200,221,0.10)] transition-colors last:border-0 hover:bg-[rgba(140,55,182,0.10)]">
                           <td className="px-5 py-3.5">
                             <p className="font-medium text-foreground">{u.fullName}</p>
                             <p className="text-xs text-muted-foreground">{u.email}</p>
@@ -434,7 +435,7 @@ export default function AdminPage() {
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[760px] text-xs">
                   <thead>
-                    <tr className="border-b border-border text-left text-[11px] uppercase tracking-wider text-muted-foreground">
+                    <tr className="border-b border-[rgba(201,200,221,0.14)] text-left text-[11px] uppercase tracking-wider text-muted-foreground">
                       <th className="px-5 py-3 font-medium">Timestamp</th>
                       <th className="px-4 py-3 font-medium">Actor</th>
                       <th className="px-4 py-3 font-medium">Action</th>
@@ -444,7 +445,7 @@ export default function AdminPage() {
                   </thead>
                   <tbody>
                     {logs.map((log) => (
-                      <tr key={log.id} className="border-b border-border/60 last:border-0">
+                      <tr key={log.id} className="border-b border-[rgba(201,200,221,0.10)] transition-colors last:border-0 hover:bg-[rgba(140,55,182,0.10)]">
                         <td className="px-5 py-3 text-muted-foreground whitespace-nowrap">
                           {new Date(log.created_at).toLocaleString()}
                         </td>

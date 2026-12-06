@@ -38,19 +38,27 @@ export function StatCard({
   href?: string;
 }) {
   const Icon = iconMap[icon];
+  const isCyanAccent = icon === 'records' || icon === 'discovery' || icon === 'timeline';
   const cardBody = (
     <>
       <div className="flex items-center justify-between">
-        <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+        <p className="text-xs font-medium uppercase tracking-wider text-[#A8B4D6]">
           {label}
         </p>
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10">
-          <Icon className="h-4 w-4 text-primary" />
+        <div
+          className={cn(
+            'flex h-8 w-8 items-center justify-center rounded-lg border',
+            isCyanAccent
+              ? 'border-[rgba(35,217,245,0.28)] bg-[rgba(35,217,245,0.10)]'
+              : 'border-[rgba(183,138,232,0.28)] bg-[rgba(140,55,182,0.14)]'
+          )}
+        >
+          <Icon className={cn('h-4 w-4', isCyanAccent ? 'text-[#23D9F5]' : 'text-[#B78AE8]')} />
         </div>
       </div>
       <div className="mt-3 flex items-baseline gap-2">
-        <p className="text-3xl font-semibold tracking-tight text-foreground">{value}</p>
-        {delta && <span className="text-xs font-medium text-success">+{delta}</span>}
+        <p className="text-3xl font-semibold tracking-tight text-[#F4F3FF]">{value}</p>
+        {delta && <span className="text-xs font-medium text-[#78E8F5]">+{delta}</span>}
       </div>
     </>
   );
@@ -59,7 +67,7 @@ export function StatCard({
     return (
       <Link
         href={href}
-        className="block rounded-xl border border-border bg-card p-5 transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="block glass-card glass-card-interactive p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]"
       >
         {cardBody}
       </Link>
@@ -67,7 +75,7 @@ export function StatCard({
   }
 
   return (
-    <div className="rounded-xl border border-border bg-card p-5 transition-colors hover:border-primary/30">
+    <div className="glass-card glass-card-interactive p-4">
       {cardBody}
     </div>
   );
@@ -89,17 +97,17 @@ export function SectionCard({
   contentClassName?: string;
 }) {
   return (
-    <section className={cn('rounded-xl border border-border bg-card', className)}>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
+    <section className={cn('glass-card', className)}>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(201,200,221,0.12)] px-5 py-3.5">
         <div>
-          <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+          <h2 className="text-sm font-semibold text-[#F4F3FF]">{title}</h2>
           {description && (
-            <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+            <p className="mt-0.5 text-xs text-[#A8B4D6]">{description}</p>
           )}
         </div>
         {action}
       </div>
-      <div className={cn('p-5', contentClassName)}>{children}</div>
+      <div className={cn('p-4 sm:p-5', contentClassName)}>{children}</div>
     </section>
   );
 }
@@ -151,9 +159,9 @@ export function EmptyState({
   description: string;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border px-6 py-12 text-center">
-      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-secondary">
-        <Icon className="h-5 w-5 text-muted-foreground" />
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[rgba(201,200,221,0.22)] glass-subtle px-5 py-8 text-center">
+      <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[rgba(183,138,232,0.28)] bg-[rgba(140,55,182,0.16)]">
+        <Icon className="h-5 w-5 text-[#B78AE8]" />
       </div>
       <p className="mt-3 text-sm font-medium text-foreground">{title}</p>
       <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">{description}</p>

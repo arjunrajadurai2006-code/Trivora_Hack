@@ -75,13 +75,15 @@ const activityIcon: Record<string, React.ElementType> = {
 
 const chartTooltip = {
   contentStyle: {
-    background: '#121D32',
-    border: '1px solid #25334D',
-    borderRadius: 8,
+    background: 'rgba(17, 26, 53, 0.92)',
+    backdropFilter: 'blur(12px)',
+    border: '1px solid rgba(201, 200, 221, 0.20)',
+    borderRadius: 12,
     fontSize: 12,
-    color: '#F1F5F9',
+    color: '#F4F3FF',
+    boxShadow: '0 8px 28px rgba(0, 0, 0, 0.35)',
   },
-  labelStyle: { color: '#94A3B8' },
+  labelStyle: { color: '#A8B4D6' },
 } as const;
 
 export default function OverviewPage() {
@@ -116,8 +118,9 @@ export default function OverviewPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl">
+    <div className="w-full space-y-5">
       <PageHeader
+        className="mb-0"
         title="Overview"
         description="Live organizational memory metrics scoped to your role and assigned projects."
         actions={
@@ -138,7 +141,7 @@ export default function OverviewPage() {
       />
 
       {user && roleMeta && (
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card px-5 py-4">
+        <div className="glass-card flex flex-wrap items-center justify-between gap-4 px-5 py-3.5">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm font-semibold text-foreground">
@@ -175,7 +178,7 @@ export default function OverviewPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard
           label="Total documents"
           value={loading ? '—' : s.totalDocuments}
@@ -209,13 +212,13 @@ export default function OverviewPage() {
         />
       </div>
 
-      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         <SectionCard
           title="Knowledge growth"
           description="Authorized documents and knowledge records over the last 6 months."
           className="xl:col-span-2"
         >
-          <div className="h-72">
+          <div className="h-64">
             {loading ? (
               <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin text-primary" /> Loading chart…
@@ -225,20 +228,20 @@ export default function OverviewPage() {
                 <AreaChart data={data?.growthSeries ?? []} margin={{ left: -12, right: 8, top: 8 }}>
                   <defs>
                     <linearGradient id="docs" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#22D3EE" stopOpacity={0.35} />
-                      <stop offset="100%" stopColor="#22D3EE" stopOpacity={0} />
+                      <stop offset="0%" stopColor="#23D9F5" stopOpacity={0.35} />
+                      <stop offset="100%" stopColor="#23D9F5" stopOpacity={0} />
                     </linearGradient>
                     <linearGradient id="recs" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#8B5CF6" stopOpacity={0.32} />
-                      <stop offset="100%" stopColor="#8B5CF6" stopOpacity={0} />
+                      <stop offset="0%" stopColor="#8C37B6" stopOpacity={0.38} />
+                      <stop offset="100%" stopColor="#623BBE" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid stroke="#25334D" strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="month" stroke="#94A3B8" fontSize={11} tickLine={false} axisLine={false} />
-                  <YAxis stroke="#94A3B8" fontSize={11} tickLine={false} axisLine={false} />
+                  <CartesianGrid stroke="rgba(201, 200, 221, 0.10)" strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="month" stroke="#7885A8" fontSize={11} tickLine={false} axisLine={false} />
+                  <YAxis stroke="#7885A8" fontSize={11} tickLine={false} axisLine={false} />
                   <Tooltip {...chartTooltip} />
-                  <Area type="monotone" dataKey="documents" name="Documents" stroke="#22D3EE" fill="url(#docs)" strokeWidth={2} />
-                  <Area type="monotone" dataKey="records" name="Knowledge records" stroke="#8B5CF6" fill="url(#recs)" strokeWidth={2} />
+                  <Area type="monotone" dataKey="documents" name="Documents" stroke="#23D9F5" fill="url(#docs)" strokeWidth={2} />
+                  <Area type="monotone" dataKey="records" name="Knowledge records" stroke="#B78AE8" fill="url(#recs)" strokeWidth={2} />
                 </AreaChart>
               </ResponsiveContainer>
             )}
@@ -287,7 +290,7 @@ export default function OverviewPage() {
         </SectionCard>
       </div>
 
-      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         <SectionCard
           title="Recent uploads"
           description="Latest documents stored in Supabase Storage."
@@ -309,7 +312,7 @@ export default function OverviewPage() {
             <table className="w-full text-sm">
               <tbody>
                 {data!.recentDocuments.map((d) => (
-                  <tr key={d.id} className="border-b border-border/60 last:border-0">
+                  <tr key={d.id} className="border-b border-[rgba(201,200,221,0.10)] transition-colors hover:bg-[rgba(255,255,255,0.03)] last:border-0">
                     <td className="py-3 pl-5 pr-3">
                       <p className="font-medium text-foreground">{d.title}</p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
@@ -350,7 +353,7 @@ export default function OverviewPage() {
           ) : (
             <ul className="space-y-4">
               {data!.recommendations.map((rec) => (
-                <li key={rec.id} className="rounded-lg border border-border bg-secondary/40 p-3.5">
+                <li key={rec.id} className="glass-subtle rounded-xl p-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <p className="text-sm font-medium leading-snug text-foreground">
                       {rec.historical_source}

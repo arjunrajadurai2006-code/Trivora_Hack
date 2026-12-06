@@ -40,17 +40,19 @@ interface InsightsData {
   projectActivity: { project: string; contributions: number }[];
 }
 
-const PIE_COLORS = ['#8B5CF6', '#22D3EE', '#34D399', '#FBBF24', '#60A5FA', '#F87171'];
+const PIE_COLORS = ['#8C37B6', '#23D9F5', '#34D399', '#FBBF24', '#B78AE8', '#F87171'];
 
 const chartTooltip = {
   contentStyle: {
-    background: '#121D32',
-    border: '1px solid #25334D',
-    borderRadius: 8,
+    background: 'rgba(17, 26, 53, 0.92)',
+    backdropFilter: 'blur(12px)',
+    border: '1px solid rgba(201, 200, 221, 0.20)',
+    borderRadius: 12,
     fontSize: 12,
-    color: '#F1F5F9',
+    color: '#F4F3FF',
+    boxShadow: '0 8px 28px rgba(0, 0, 0, 0.35)',
   },
-  labelStyle: { color: '#94A3B8' },
+  labelStyle: { color: '#A8B4D6' },
 } as const;
 
 export default function InsightsPage() {
@@ -107,8 +109,9 @@ export default function InsightsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl">
+    <div className="w-full space-y-5">
       <PageHeader
+        className="mb-0"
         title="Insights & Analytics"
         description="Live organizational knowledge metrics computed from PostgreSQL records."
         actions={
@@ -120,7 +123,7 @@ export default function InsightsPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Documents" value={loading ? '—' : s.totalDocuments} icon="document" />
         <StatCard label="Knowledge records" value={loading ? '—' : s.knowledgeRecords.toLocaleString()} icon="records" />
         <StatCard label="Indexing health" value={loading ? '—' : `${s.indexingHealth}%`} icon="search" />
@@ -132,25 +135,25 @@ export default function InsightsPage() {
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-primary" /> Computing analytics…
         </div>
       ) : (
-        <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
           <SectionCard title="Knowledge growth" description="Documents vs. knowledge records (6 months).">
-            <div className="h-64">
+            <div className="h-60">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={data?.growthSeries ?? []} margin={{ left: -16, right: 8, top: 8 }}>
-                  <CartesianGrid stroke="#25334D" strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="month" stroke="#94A3B8" fontSize={11} tickLine={false} axisLine={false} />
-                  <YAxis stroke="#94A3B8" fontSize={11} tickLine={false} axisLine={false} />
-                  <Tooltip {...chartTooltip} cursor={{ fill: '#17243B' }} />
-                  <Legend wrapperStyle={{ fontSize: 12, color: '#94A3B8' }} />
-                  <Bar dataKey="documents" name="Documents" fill="#22D3EE" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="records" name="Knowledge records" fill="#8B5CF6" radius={[4, 4, 0, 0]} />
+                  <CartesianGrid stroke="rgba(201, 200, 221, 0.10)" strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="month" stroke="#7885A8" fontSize={11} tickLine={false} axisLine={false} />
+                  <YAxis stroke="#7885A8" fontSize={11} tickLine={false} axisLine={false} />
+                  <Tooltip {...chartTooltip} cursor={{ fill: 'rgba(140, 55, 182, 0.12)' }} />
+                  <Legend wrapperStyle={{ fontSize: 12, color: '#A8B4D6' }} />
+                  <Bar dataKey="documents" name="Documents" fill="#23D9F5" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="records" name="Knowledge records" fill="#8C37B6" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           </SectionCard>
 
           <SectionCard title="Library composition" description="Uploaded documents by category.">
-            <div className="h-64">
+            <div className="h-60">
               {(data?.categoryBreakdown ?? []).length === 0 ? (
                 <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
                   No documents categorized yet.
@@ -180,39 +183,39 @@ export default function InsightsPage() {
           </SectionCard>
 
           <SectionCard title="Project contributions" description="Submissions recorded per project.">
-            <div className="h-64">
+            <div className="h-60">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={data?.projectActivity ?? []} layout="vertical" margin={{ left: 24, right: 16 }}>
-                  <CartesianGrid stroke="#25334D" strokeDasharray="3 3" horizontal={false} />
-                  <XAxis type="number" stroke="#94A3B8" fontSize={11} tickLine={false} axisLine={false} />
+                  <CartesianGrid stroke="rgba(201, 200, 221, 0.10)" strokeDasharray="3 3" horizontal={false} />
+                  <XAxis type="number" stroke="#7885A8" fontSize={11} tickLine={false} axisLine={false} />
                   <YAxis
                     type="category"
                     dataKey="project"
                     width={100}
-                    stroke="#94A3B8"
+                    stroke="#A8B4D6"
                     fontSize={11}
                     tickLine={false}
                     axisLine={false}
                   />
-                  <Tooltip {...chartTooltip} cursor={{ fill: '#17243B' }} />
-                  <Bar dataKey="contributions" name="Submissions" fill="#8B5CF6" radius={[0, 4, 4, 0]} />
+                  <Tooltip {...chartTooltip} cursor={{ fill: 'rgba(140, 55, 182, 0.12)' }} />
+                  <Bar dataKey="contributions" name="Submissions" fill="#B78AE8" radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           </SectionCard>
 
           <SectionCard title="Memory coverage" description="Share of uploaded documents indexed.">
-            <div className="h-64">
+            <div className="h-60">
               <ResponsiveContainer width="100%" height="100%">
                 <RadialBarChart
-                  data={[{ name: 'Indexed', value: s.indexingHealth, fill: '#22D3EE' }]}
+                  data={[{ name: 'Indexed', value: s.indexingHealth, fill: '#23D9F5' }]}
                   innerRadius="70%"
                   outerRadius="100%"
                   startAngle={210}
                   endAngle={-30}
                 >
                   <PolarAngleAxis type="number" domain={[0, 100]} tick={false} />
-                  <RadialBar dataKey="value" cornerRadius={8} background={{ fill: '#17243B' }} />
+                  <RadialBar dataKey="value" cornerRadius={8} background={{ fill: 'rgba(35, 35, 75, 0.45)' }} />
                 </RadialBarChart>
               </ResponsiveContainer>
             </div>

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -36,6 +38,189 @@ from services.portal_service import (
     format_auth_user_payload,
 )
 from storage.document_storage import DocumentStorageService
+
+_SUBMISSION_CATEGORY_MAP = {
+    "meeting_transcript": "Meeting Transcript",
+    "decision": "Decision Record",
+    "problem": "Technical Discussion",
+    "solution": "Technical Discussion",
+    "knowledge_record": "Research Notes",
+    "project_update": "Project Report",
+    "report": "Project Report",
+    "document": "Project Report",
+}
+
+
+def _category_for_source_type(source_type: str | None) -> str:
+    return _SUBMISSION_CATEGORY_MAP.get((source_type or "").strip().lower(), "Project Report")
+
+
+async def _queue_existing_document_reprocess(
+    *,
+    organization_id: UUID,
+    document_id: UUID,
+    background_tasks: BackgroundTasks,
+    settings: Settings,
+    raw_bytes: bytes | None = None,
+) -> UUID:
+    """Reset document status to pending, record a fresh processing job, and schedule ingestion."""
+    org_id = str(organization_id)
+    await execute_statement(
+        "UPDATE documents SET status = 'pending', error_message = NULL, updated_at = NOW() WHERE id = %s AND organization_id = %s",
+        (str(document_id), org_id),
+        organization_id=org_id,
+    )
+    job_id = uuid.uuid4()
+    await execute_statement(
+        """
+        INSERT INTO processing_jobs (id, organization_id, document_id, job_type, status)
+        VALUES (%s, %s, %s, 'document_ingestion', 'pending')
+        """,
+        (str(job_id), org_id, str(document_id)),
+        organization_id=org_id,
+    )
+    background_tasks.add_task(
+        process_document_job,
+        organization_id=organization_id,
+        document_id=document_id,
+        job_id=job_id,
+        raw_bytes=raw_bytes,
+        settings=settings,
+    )
+    return job_id
+
+
+async def _ingest_content_into_knowledge_memory(
+    *,
+    user: AuthenticatedUser,
+    settings: Settings,
+    background_tasks: BackgroundTasks,
+    project_id: UUID,
+    filename: str,
+    content_type: str | None,
+    payload: bytes,
+    title: str,
+    category: str,
+    summary: str = "",
+    submission_type: str = "document",
+    submission_status: str = "SUBMITTED",
+    submission_body: str | None = None,
+    metadata_extra: dict[str, Any] | None = None,
+    create_submission: bool = True,
+) -> dict[str, Any]:
+    """Centralized portal ingestion flow: validate, dedupe, store in Supabase, create/link submission, and queue AI indexing."""
+    org_id = str(user.organization_id)
+    clean_title = title.strip() or Path(filename.replace("\\", "/")).stem or "Untitled Document"
+    clean_summary = summary.strip()
+    meta = {
+        "title": clean_title,
+        "category": category,
+        "summary": clean_summary,
+        **(metadata_extra or {}),
+    }
+
+    upload_res = await DocumentUploadService(settings).upload_file_bytes(
+        user=user,
+        project_id=project_id,
+        filename=filename,
+        content_type=content_type,
+        payload=payload,
+        metadata=meta,
+    )
+
+    if upload_res.duplicate_of is not None:
+        requeued = False
+        job_id = upload_res.job_id
+        effective_status = upload_res.status
+        if upload_res.status == "failed":
+            job_id = await _queue_existing_document_reprocess(
+                organization_id=user.organization_id,
+                document_id=upload_res.document_id,
+                background_tasks=background_tasks,
+                settings=settings,
+                raw_bytes=payload,
+            )
+            requeued = True
+            effective_status = "pending"
+        return {
+            "upload": upload_res,
+            "document_id": upload_res.document_id,
+            "job_id": job_id,
+            "status": effective_status,
+            "duplicate": True,
+            "duplicate_of": upload_res.duplicate_of,
+            "requeued": requeued,
+            "submission_id": None,
+            "message": (
+                f"Re-queued previously failed duplicate '{upload_res.filename}' for Knowledge Memory indexing."
+                if requeued
+                else f"Skipped duplicate: '{upload_res.filename}' is already indexed in Knowledge Memory."
+            ),
+        }
+
+    await execute_statement(
+        """
+        UPDATE documents
+        SET title = %s,
+            category = %s,
+            summary = %s,
+            metadata = COALESCE(metadata, '{}'::jsonb) || %s::jsonb,
+            updated_at = NOW()
+        WHERE id = %s AND organization_id = %s
+        """,
+        (clean_title, category, clean_summary, json.dumps(meta), str(upload_res.document_id), org_id),
+        organization_id=org_id,
+    )
+
+    if upload_res.job_id is not None:
+        background_tasks.add_task(
+            process_document_job,
+            organization_id=user.organization_id,
+            document_id=upload_res.document_id,
+            job_id=upload_res.job_id,
+            raw_bytes=payload,
+            settings=settings,
+        )
+
+    submission_id: UUID | None = None
+    if create_submission:
+        submission_id = uuid.uuid4()
+        safe_sub_status = submission_status if submission_status in ("DRAFT", "SUBMITTED") else "SUBMITTED"
+        body_text = (submission_body if submission_body is not None else clean_summary) or f"Uploaded document {upload_res.filename}"
+        await execute_statement(
+            """
+            INSERT INTO submissions (
+                id, organization_id, project_id, author_id, document_id, type,
+                title, content, file_name, status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                str(submission_id),
+                org_id,
+                str(project_id),
+                str(user.user_id),
+                str(upload_res.document_id),
+                submission_type,
+                clean_title,
+                body_text,
+                upload_res.filename,
+                safe_sub_status,
+            ),
+            organization_id=org_id,
+        )
+
+    return {
+        "upload": upload_res,
+        "document_id": upload_res.document_id,
+        "job_id": upload_res.job_id,
+        "status": upload_res.status,
+        "duplicate": False,
+        "duplicate_of": None,
+        "requeued": False,
+        "submission_id": submission_id,
+        "message": f"Uploaded '{upload_res.filename}' and queued Knowledge Memory ingestion.",
+    }
 
 router = APIRouter(tags=["Frontend Portal API"])
 
@@ -423,10 +608,14 @@ async def portal_upload_document(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     projectId: UUID = Form(...),
-    title: str = Form(...),
+    title: str = Form(""),
     category: str = Form("Project Report"),
     summary: str = Form(""),
     submissionStatus: str = Form("SUBMITTED"),
+    submissionType: str = Form("document"),
+    relativePath: str = Form(""),
+    sourcePage: str = Form("library"),
+    participants: str = Form(""),
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
@@ -434,56 +623,52 @@ async def portal_upload_document(
         raise HTTPException(status_code=403, detail="Not assigned to target project.")
 
     payload = await file.read()
-    upload_svc = DocumentUploadService(settings)
-    res = await upload_svc.upload_file_bytes(
+    raw_name = (file.filename or "").strip()
+    if not raw_name:
+        slug_base = re.sub(r"[^A-Za-z0-9._-]+", "_", title.strip()) or "untitled"
+        raw_name = f"{slug_base}.txt"
+
+    participants_list = [p.strip() for p in participants.split(",") if p.strip()]
+    extra_meta: dict[str, Any] = {"source_page": sourcePage or "library"}
+    if relativePath.strip():
+        extra_meta["relative_path"] = relativePath.strip()
+    if participants_list:
+        extra_meta["participants"] = participants_list
+
+    clean_sub_type = submissionType.strip() or "document"
+    if clean_sub_type not in {"document", "report", "project_update", "meeting_transcript", "decision", "problem", "solution", "knowledge_record"}:
+        clean_sub_type = "document"
+
+    ingested = await _ingest_content_into_knowledge_memory(
         user=user,
+        settings=settings,
+        background_tasks=background_tasks,
         project_id=projectId,
-        filename=file.filename or f"{title}.txt",
+        filename=raw_name,
         content_type=file.content_type,
         payload=payload,
-        metadata={"title": title, "category": category, "summary": summary},
+        title=title.strip() or Path(raw_name.replace("\\", "/")).stem,
+        category=category.strip() or _category_for_source_type(clean_sub_type),
+        summary=summary,
+        submission_type=clean_sub_type,
+        submission_status=submissionStatus,
+        metadata_extra=extra_meta,
+        create_submission=True,
     )
-    await execute_statement(
-        """
-        UPDATE documents SET title = %s, category = %s, summary = %s
-        WHERE id = %s AND organization_id = %s
-        """,
-        (title.strip(), category, summary.strip(), str(res.document_id), str(user.organization_id)),
-        organization_id=str(user.organization_id),
-    )
-
-    if res.duplicate_of is None and res.job_id is not None:
-        background_tasks.add_task(
-            process_document_job,
-            organization_id=user.organization_id,
-            document_id=res.document_id,
-            job_id=res.job_id,
-            raw_bytes=payload,
-            settings=settings,
-        )
-
-    await execute_statement(
-        """
-        INSERT INTO submissions (
-            id, organization_id, project_id, author_id, document_id, type,
-            title, content, file_name, status
-        )
-        VALUES (%s, %s, %s, %s, %s, 'document', %s, %s, %s, %s)
-        """,
-        (
-            str(uuid.uuid4()),
-            str(user.organization_id),
-            str(projectId),
-            str(user.user_id),
-            str(res.document_id),
-            title.strip(),
-            summary.strip() or f"Uploaded document {res.filename}",
-            res.filename,
-            submissionStatus if submissionStatus in ("DRAFT", "SUBMITTED") else "SUBMITTED",
-        ),
-        organization_id=str(user.organization_id),
-    )
-    return {"document": {**res.model_dump(mode="json"), "id": str(res.document_id)}}
+    upload_res = ingested["upload"]
+    return {
+        "document": {
+            **upload_res.model_dump(mode="json"),
+            "id": str(ingested["document_id"]),
+            "job_id": str(ingested["job_id"]) if ingested["job_id"] else None,
+            "status": ingested["status"],
+            "duplicate": ingested["duplicate"],
+            "duplicate_of": str(ingested["duplicate_of"]) if ingested["duplicate_of"] else None,
+            "requeued": ingested["requeued"],
+            "submission_id": str(ingested["submission_id"]) if ingested["submission_id"] else None,
+            "message": ingested["message"],
+        }
+    }
 
 
 @router.get("/documents/{document_id}")
@@ -627,13 +812,24 @@ async def portal_reprocess_document(
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
-    background_tasks.add_task(
-        process_document_job,
+    org_id = str(user.organization_id)
+    doc_rows = await execute_query(
+        "SELECT id, project_id FROM documents WHERE id = %s AND organization_id = %s LIMIT 1",
+        (str(document_id), org_id),
+        organization_id=org_id,
+    )
+    if not doc_rows:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    if user.app_role != "ADMIN" and str(doc_rows[0]["project_id"]) not in user.project_ids:
+        raise HTTPException(status_code=403, detail="Not assigned to target project.")
+
+    job_id = await _queue_existing_document_reprocess(
         organization_id=user.organization_id,
         document_id=document_id,
+        background_tasks=background_tasks,
         settings=settings,
     )
-    return {"ingestion": {"status": "queued", "document_id": str(document_id)}}
+    return {"ingestion": {"status": "queued", "document_id": str(document_id), "job_id": str(job_id)}}
 
 
 @router.post("/knowledge/ingest-text")
@@ -647,39 +843,33 @@ async def portal_ingest_text(
         raise HTTPException(status_code=403, detail="Not assigned to target project.")
 
     raw_bytes = body.content.encode("utf-8")
-    fname = f"{body.title.strip().replace(' ', '_')[:80]}.txt"
-    upload_res = await DocumentUploadService(settings).upload_file_bytes(
+    safe_base = re.sub(r"[^A-Za-z0-9._-]+", "_", body.title.strip())[:80] or "transcript"
+    fname = f"{safe_base}.txt"
+    sub_type = body.sourceType if body.sourceType in {"meeting_transcript", "report"} else "knowledge_record"
+    ingested = await _ingest_content_into_knowledge_memory(
         user=user,
+        settings=settings,
+        background_tasks=background_tasks,
         project_id=body.projectId,
         filename=fname,
         content_type="text/plain",
         payload=raw_bytes,
-        metadata={"title": body.title, "category": "Meeting Transcript" if body.sourceType == "meeting_transcript" else "Project Report"},
+        title=body.title.strip(),
+        category=_category_for_source_type(body.sourceType),
+        summary=body.content.strip()[:280],
+        submission_type=sub_type,
+        submission_status="SUBMITTED",
+        submission_body=body.content.strip(),
+        metadata_extra={"source_page": "library_text"},
+        create_submission=True,
     )
-    await execute_statement(
-        "UPDATE documents SET title = %s, category = %s WHERE id = %s AND organization_id = %s",
-        (
-            body.title.strip(),
-            "Meeting Transcript" if body.sourceType == "meeting_transcript" else "Project Report",
-            str(upload_res.document_id),
-            str(user.organization_id),
-        ),
-        organization_id=str(user.organization_id),
-    )
-    if upload_res.duplicate_of is None:
-        background_tasks.add_task(
-            process_document_job,
-            organization_id=user.organization_id,
-            document_id=upload_res.document_id,
-            job_id=upload_res.job_id,
-            raw_bytes=raw_bytes,
-            settings=settings,
-        )
     return {
         "ingestion": {
-            "status": "queued" if upload_res.duplicate_of is None else "already_indexed",
-            "document_id": str(upload_res.document_id),
-            "job_id": str(upload_res.job_id) if upload_res.job_id else None,
+            "status": "queued" if (not ingested["duplicate"] or ingested["requeued"]) else "already_indexed",
+            "document_id": str(ingested["document_id"]),
+            "job_id": str(ingested["job_id"]) if ingested["job_id"] else None,
+            "duplicate": ingested["duplicate"],
+            "message": ingested["message"],
         }
     }
 
@@ -773,12 +963,15 @@ async def portal_scan_discoveries(
 ) -> dict[str, Any]:
     if not await verify_project_belongs_to_org(body.projectId, user.organization_id):
         raise HTTPException(status_code=404, detail="Project not found.")
+    if user.app_role != "ADMIN" and str(body.projectId) not in user.project_ids:
+        raise HTTPException(status_code=403, detail="Not assigned to target project.")
     svc = ForgottenKnowledgeService(settings)
     issue_text = f"{body.title}\n\n{body.description}"
     found = await svc.analyze_and_discover(
         organization_id=user.organization_id,
         project_id=body.projectId,
         issue_text=issue_text,
+        top_k=3,
         notify_user_id=user.user_id,
     )
     return {
@@ -1093,29 +1286,68 @@ async def portal_list_submissions(user: AuthenticatedUser = Depends(get_current_
 @router.post("/submissions")
 async def portal_create_submission(
     body: SubmissionBody,
+    background_tasks: BackgroundTasks,
     user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     org_id = str(user.organization_id)
     if user.app_role != "ADMIN" and str(body.projectId) not in user.project_ids:
         raise HTTPException(status_code=403, detail="Not assigned to target project.")
+
+    raw_bytes = f"{body.title.strip()}\n\n{body.content.strip()}".encode("utf-8")
+    safe_base = re.sub(r"[^A-Za-z0-9._-]+", "_", body.title.strip())[:70] or "submission"
+    ingested = await _ingest_content_into_knowledge_memory(
+        user=user,
+        settings=settings,
+        background_tasks=background_tasks,
+        project_id=body.projectId,
+        filename=f"{safe_base}.txt",
+        content_type="text/plain",
+        payload=raw_bytes,
+        title=body.title.strip(),
+        category=_category_for_source_type(body.type),
+        summary=body.content.strip()[:280],
+        submission_type=body.type,
+        submission_status=body.status,
+        submission_body=body.content.strip(),
+        metadata_extra={"source_page": "submissions"},
+        create_submission=False,
+    )
+
     sid = uuid.uuid4()
     rows = await execute_query(
         """
-        INSERT INTO submissions (id, organization_id, project_id, author_id, type, title, content, status)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        INSERT INTO submissions (
+            id, organization_id, project_id, author_id, document_id,
+            type, title, content, file_name, status
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING *
         """,
-        (str(sid), org_id, str(body.projectId), str(user.user_id), body.type, body.title.strip(), body.content.strip(), body.status),
+        (
+            str(sid),
+            org_id,
+            str(body.projectId),
+            str(user.user_id),
+            str(ingested["document_id"]),
+            body.type,
+            body.title.strip(),
+            body.content.strip(),
+            ingested["upload"].filename,
+            body.status,
+        ),
         organization_id=org_id,
     )
-    return {"submission": rows[0]}
+    return {"submission": rows[0], "documentId": str(ingested["document_id"])}
 
 
 @router.patch("/submissions/{submission_id}")
 async def portal_update_submission(
     submission_id: UUID,
     body: SubmissionPatchBody,
+    background_tasks: BackgroundTasks,
     user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     org_id = str(user.organization_id)
     existing = await execute_query(
@@ -1129,6 +1361,102 @@ async def portal_update_submission(
     if str(sub["author_id"]) != str(user.user_id) and user.app_role != "ADMIN":
         raise HTTPException(status_code=403, detail="Only the author or an Admin can edit this submission.")
     next_ver = int(sub["version"]) + (1 if body.status == "SUBMITTED" and sub["status"] == "REJECTED" else 0)
+    next_title = (body.title.strip() if body.title is not None else sub["title"]) or sub["title"]
+    next_content = (body.content.strip() if body.content is not None else sub["content"]) or sub["content"]
+    doc_id_str = str(sub["document_id"]) if sub.get("document_id") else None
+
+    if doc_id_str and (body.content is not None or body.title is not None):
+        raw_bytes = f"{next_title}\n\n{next_content}".encode("utf-8")
+        ref_rows = await execute_query(
+            "SELECT COUNT(*) AS cnt FROM submissions WHERE document_id = %s AND organization_id = %s",
+            (doc_id_str, org_id),
+            organization_id=org_id,
+        )
+        shared_doc = int(ref_rows[0]["cnt"]) > 1 if ref_rows else False
+        if shared_doc and body.content is not None:
+            safe_base = re.sub(r"[^A-Za-z0-9._-]+", "_", next_title)[:70] or "submission"
+            ingested = await _ingest_content_into_knowledge_memory(
+                user=user,
+                settings=settings,
+                background_tasks=background_tasks,
+                project_id=UUID(str(sub["project_id"])),
+                filename=f"{safe_base}.txt",
+                content_type="text/plain",
+                payload=raw_bytes,
+                title=next_title,
+                category=_category_for_source_type(sub.get("type")),
+                summary=next_content[:280],
+                submission_type=str(sub.get("type") or "report"),
+                submission_status=body.status or str(sub["status"]),
+                submission_body=next_content,
+                metadata_extra={"source_page": "submissions"},
+                create_submission=False,
+            )
+            doc_id_str = str(ingested["document_id"])
+        else:
+            doc_rows = await execute_query(
+                "SELECT storage_path, status FROM documents WHERE id = %s AND organization_id = %s LIMIT 1",
+                (doc_id_str, org_id),
+                organization_id=org_id,
+            )
+            if doc_rows:
+                doc_rec = doc_rows[0]
+                if not str(doc_rec["storage_path"]).startswith("manual/"):
+                    DocumentStorageService(settings).upload_document(
+                        doc_rec["storage_path"], raw_bytes, "text/plain"
+                    )
+                await execute_statement(
+                    "DELETE FROM document_chunks WHERE document_id = %s AND organization_id = %s AND COALESCE(metadata->>'record_type', 'chunk') = 'chunk'",
+                    (doc_id_str, org_id),
+                    organization_id=org_id,
+                )
+                await execute_statement(
+                    "UPDATE documents SET title = %s, summary = %s, updated_at = NOW() WHERE id = %s AND organization_id = %s",
+                    (next_title, next_content[:280], doc_id_str, org_id),
+                    organization_id=org_id,
+                )
+                await _queue_existing_document_reprocess(
+                    organization_id=user.organization_id,
+                    document_id=UUID(doc_id_str),
+                    background_tasks=background_tasks,
+                    settings=settings,
+                    raw_bytes=raw_bytes,
+                )
+    elif not doc_id_str:
+        raw_bytes = f"{next_title}\n\n{next_content}".encode("utf-8")
+        safe_base = re.sub(r"[^A-Za-z0-9._-]+", "_", next_title)[:70] or "submission"
+        ingested = await _ingest_content_into_knowledge_memory(
+            user=user,
+            settings=settings,
+            background_tasks=background_tasks,
+            project_id=UUID(str(sub["project_id"])),
+            filename=f"{safe_base}.txt",
+            content_type="text/plain",
+            payload=raw_bytes,
+            title=next_title,
+            category=_category_for_source_type(sub.get("type")),
+            summary=next_content[:280],
+            submission_type=str(sub.get("type") or "report"),
+            submission_status=body.status or str(sub["status"]),
+            submission_body=next_content,
+            metadata_extra={"source_page": "submissions"},
+            create_submission=False,
+        )
+        doc_id_str = str(ingested["document_id"])
+    elif doc_id_str and body.status == "SUBMITTED":
+        doc_rows = await execute_query(
+            "SELECT status FROM documents WHERE id = %s AND organization_id = %s LIMIT 1",
+            (doc_id_str, org_id),
+            organization_id=org_id,
+        )
+        if doc_rows and doc_rows[0]["status"] in ("pending", "failed"):
+            await _queue_existing_document_reprocess(
+                organization_id=user.organization_id,
+                document_id=UUID(doc_id_str),
+                background_tasks=background_tasks,
+                settings=settings,
+            )
+
     rows = await execute_query(
         """
         UPDATE submissions
@@ -1136,12 +1464,13 @@ async def portal_update_submission(
             content = COALESCE(%s, content),
             status = COALESCE(%s, status),
             version = %s,
+            document_id = COALESCE(%s::uuid, document_id),
             review_notes = COALESCE(%s, review_notes),
             updated_at = NOW()
         WHERE id = %s AND organization_id = %s
         RETURNING *
         """,
-        (body.title, body.content, body.status, next_ver, body.resubmitComment, str(submission_id), org_id),
+        (body.title, body.content, body.status, next_ver, doc_id_str, body.resubmitComment, str(submission_id), org_id),
         organization_id=org_id,
     )
     return {"submission": rows[0]}
@@ -1256,9 +1585,10 @@ async def portal_timeline(
                CASE WHEN s.type = 'meeting_transcript' THEN 'discussion'
                     WHEN s.type = 'project_update' THEN 'update'
                     ELSE 'milestone' END AS kind,
-               '[]'::jsonb AS participants
+               COALESCE(d.metadata->'participants', '[]'::jsonb) AS participants
         FROM submissions s
         LEFT JOIN projects p ON p.id = s.project_id
+        LEFT JOIN documents d ON d.id = s.document_id
         WHERE s.organization_id = %s AND (%s::uuid IS NULL OR s.project_id = %s::uuid)
           AND ({proj_sql.replace('project_id', 's.project_id')})
         ORDER BY event_date DESC
@@ -1295,55 +1625,39 @@ async def portal_create_report(
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
-    org_id = str(user.organization_id)
     if user.app_role != "ADMIN" and str(body.projectId) not in user.project_ids:
         raise HTTPException(status_code=403, detail="Not assigned to target project.")
 
-    sub_id = uuid.uuid4()
-    raw_bytes = f"{body.title}\nParticipants: {', '.join(body.participants)}\n\n{body.body}".encode("utf-8")
-    category_label = "Meeting Transcript" if body.reportType == "meeting_transcript" else "Project Report"
-    up = await DocumentUploadService(settings).upload_file_bytes(
+    participants_line = f"Participants: {', '.join(body.participants)}\n\n" if body.participants else "\n"
+    raw_bytes = f"{body.title.strip()}\n{participants_line}{body.body.strip()}".encode("utf-8")
+    safe_base = re.sub(r"[^A-Za-z0-9._-]+", "_", body.title.strip())[:60] or "timeline_entry"
+    ingested = await _ingest_content_into_knowledge_memory(
         user=user,
+        settings=settings,
+        background_tasks=background_tasks,
         project_id=body.projectId,
-        filename=f"{body.title.strip().replace(' ', '_')[:60]}.txt",
+        filename=f"{safe_base}.txt",
         content_type="text/plain",
         payload=raw_bytes,
-        metadata={"title": body.title.strip(), "category": category_label},
+        title=body.title.strip(),
+        category=_category_for_source_type(body.reportType),
+        summary=body.body.strip()[:280],
+        submission_type=body.reportType,
+        submission_status=body.submissionStatus,
+        submission_body=body.body.strip(),
+        metadata_extra={
+            "source_page": "timeline",
+            "participants": body.participants,
+        },
+        create_submission=True,
     )
-    await execute_statement(
-        "UPDATE documents SET title = %s, category = %s, summary = %s WHERE id = %s AND organization_id = %s",
-        (body.title.strip(), category_label, body.body.strip()[:280], str(up.document_id), org_id),
-        organization_id=org_id,
-    )
-    await execute_statement(
-        """
-        INSERT INTO submissions (id, organization_id, project_id, author_id, document_id, type, title, content, file_name, status)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        """,
-        (
-            str(sub_id),
-            org_id,
-            str(body.projectId),
-            str(user.user_id),
-            str(up.document_id),
-            body.reportType,
-            body.title.strip(),
-            body.body.strip(),
-            up.filename,
-            body.submissionStatus,
-        ),
-        organization_id=org_id,
-    )
-    if body.submissionStatus != "DRAFT" and up.duplicate_of is None:
-        background_tasks.add_task(
-            process_document_job,
-            organization_id=user.organization_id,
-            document_id=up.document_id,
-            job_id=up.job_id,
-            raw_bytes=raw_bytes,
-            settings=settings,
-        )
-    return {"id": str(sub_id), "documentId": str(up.document_id), "ok": True}
+    return {
+        "id": str(ingested["submission_id"] or ingested["document_id"]),
+        "documentId": str(ingested["document_id"]),
+        "duplicate": ingested["duplicate"],
+        "message": ingested["message"],
+        "ok": True,
+    }
 
 
 # ------------------------------------------------------------------

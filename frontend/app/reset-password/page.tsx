@@ -87,7 +87,7 @@ export default function ResetPasswordPage() {
           </h1>
         </div>
 
-        <div className="rounded-xl border border-border bg-card p-6 shadow-xl">
+        <div className="glass-card p-6">
           <h2 className="text-lg font-semibold text-foreground">
             Set a new password
           </h2>

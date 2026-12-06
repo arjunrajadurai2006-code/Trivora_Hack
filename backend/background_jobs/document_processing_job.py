@@ -66,14 +66,38 @@ async def process_document_job(
 
         payload = raw_bytes
         if payload is None:
-            storage = DocumentStorageService(cfg)
-            payload = storage.download_document(doc["storage_path"])
+            storage_path = str(doc.get("storage_path") or "")
+            if storage_path.startswith("manual/"):
+                chunk_rows = await execute_query(
+                    """
+                    SELECT content FROM document_chunks
+                    WHERE document_id = %s AND organization_id = %s
+                    ORDER BY chunk_index ASC
+                    """,
+                    (str(document_id), str(organization_id)),
+                    organization_id=str(organization_id),
+                )
+                fallback_text = "\n\n".join(str(r["content"]) for r in chunk_rows if r.get("content"))
+                if not fallback_text.strip():
+                    fallback_text = str(doc.get("summary") or "").strip()
+                if not fallback_text:
+                    raise RuntimeError("No stored file or text content available for reprocessing.")
+                payload = fallback_text.encode("utf-8")
+            else:
+                storage = DocumentStorageService(cfg)
+                payload = storage.download_document(storage_path)
 
         extractor = DocumentExtractionService()
         extracted = extractor.extract(doc["filename"], payload)
+        if not extracted.full_text.strip():
+            raise RuntimeError(
+                "No extractable text found in document (image-only PDF without OCR or whitespace-only file)."
+            )
 
         chunker = TextChunkingService(cfg)
         chunks = chunker.chunk_document(extracted)
+        if not chunks:
+            raise RuntimeError("Document text could not be segmented into searchable knowledge chunks.")
 
         for chunk in chunks:
             await execute_statement(
@@ -107,42 +131,73 @@ async def process_document_job(
         )
 
         memory_res: dict[str, object] = {"decisions": [], "events": [], "entities": {}}
+        enrichment_warnings: list[str] = []
+        kg_service = KnowledgeGraphService(cfg)
+        doc_display_name = str(doc.get("title") or doc["filename"])
+
         if cfg.adaption_api_key:
-            mem_service = OrganizationalMemoryService(cfg)
-            memory_res = await mem_service.extract_and_store_memory(
-                organization_id=organization_id,
-                project_id=doc["project_id"],
-                document_id=document_id,
-                filename=doc["filename"],
-                document_text=extracted.full_text,
-            )
+            try:
+                mem_service = OrganizationalMemoryService(cfg)
+                memory_res = await mem_service.extract_and_store_memory(
+                    organization_id=organization_id,
+                    project_id=doc["project_id"],
+                    document_id=document_id,
+                    filename=doc_display_name,
+                    document_text=extracted.full_text,
+                )
+            except Exception as exc:
+                logger.warning("Memory extraction skipped/degraded for %s: %s", document_id, exc)
+                enrichment_warnings.append(f"memory_extraction: {exc}")
 
-            kg_service = KnowledgeGraphService(cfg)
-            await kg_service.index_extracted_knowledge(
-                organization_id=organization_id,
-                project_id=doc["project_id"],
-                project_name=doc["project_name"],
-                document_id=document_id,
-                filename=doc["filename"],
-                memory_payload=memory_res,
-            )
+            try:
+                await kg_service.index_extracted_knowledge(
+                    organization_id=organization_id,
+                    project_id=doc["project_id"],
+                    project_name=doc["project_name"],
+                    document_id=document_id,
+                    filename=doc_display_name,
+                    memory_payload=memory_res,
+                )
+            except Exception as exc:
+                logger.warning("Knowledge graph indexing failed for %s: %s", document_id, exc)
+                enrichment_warnings.append(f"knowledge_graph: {exc}")
 
-            discovery_service = ForgottenKnowledgeService(cfg)
-            await discovery_service.analyze_and_discover(
-                organization_id=organization_id,
-                project_id=UUID(str(doc["project_id"])),
-                document_id=document_id,
-                issue_text=extracted.full_text[:3000],
-                notify_user_id=UUID(str(doc["uploaded_by"])) if doc.get("uploaded_by") else None,
-            )
+            try:
+                discovery_service = ForgottenKnowledgeService(cfg)
+                await discovery_service.analyze_and_discover(
+                    organization_id=organization_id,
+                    project_id=UUID(str(doc["project_id"])),
+                    document_id=document_id,
+                    issue_text=extracted.full_text[:3000],
+                    notify_user_id=UUID(str(doc["uploaded_by"])) if doc.get("uploaded_by") else None,
+                )
+            except Exception as exc:
+                logger.warning("Forgotten knowledge scan skipped/degraded for %s: %s", document_id, exc)
+                enrichment_warnings.append(f"discovery: {exc}")
 
-            conflict_service = ConflictDetectionService(cfg)
-            await conflict_service.analyze_conflicts(
-                organization_id=organization_id,
-                project_id=UUID(str(doc["project_id"])),
-                document_id=document_id,
-                statement_text=extracted.full_text[:2500],
-            )
+            try:
+                conflict_service = ConflictDetectionService(cfg)
+                await conflict_service.analyze_conflicts(
+                    organization_id=organization_id,
+                    project_id=UUID(str(doc["project_id"])),
+                    document_id=document_id,
+                    statement_text=extracted.full_text[:2500],
+                )
+            except Exception as exc:
+                logger.warning("Conflict scan skipped/degraded for %s: %s", document_id, exc)
+                enrichment_warnings.append(f"conflict_detection: {exc}")
+        else:
+            try:
+                await kg_service.index_extracted_knowledge(
+                    organization_id=organization_id,
+                    project_id=doc["project_id"],
+                    project_name=doc["project_name"],
+                    document_id=document_id,
+                    filename=doc_display_name,
+                    memory_payload=memory_res,
+                )
+            except Exception as exc:
+                logger.warning("Base graph indexing failed for %s: %s", document_id, exc)
 
         raw_entities = memory_res.get("entities") if isinstance(memory_res.get("entities"), dict) else {}
         extracted_summary = ""
@@ -153,11 +208,13 @@ async def process_document_job(
         if not extracted_summary and extracted.full_text:
             extracted_summary = extracted.full_text[:280].strip()
 
-        enriched_meta = {
+        enriched_meta: dict[str, object] = {
             "entities": raw_entities,
             "decisions_count": len(memory_res.get("decisions", [])) if isinstance(memory_res.get("decisions"), list) else 0,
             "events_count": len(memory_res.get("events", [])) if isinstance(memory_res.get("events"), list) else 0,
         }
+        if enrichment_warnings:
+            enriched_meta["enrichment_warnings"] = enrichment_warnings
 
         await execute_statement(
             """

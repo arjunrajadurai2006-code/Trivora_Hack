@@ -234,8 +234,9 @@ export default function ProjectsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl">
+    <div className="w-full space-y-5">
       <PageHeader
+        className="mb-0"
         title="Projects & Teams"
         description={
           user?.role === 'ADMIN'
@@ -304,7 +305,7 @@ export default function ProjectsPage() {
       />
 
       {errorMsg && (
-        <Alert variant="destructive" className="mb-6 border-destructive/50 bg-destructive/10">
+        <Alert variant="destructive" className="border-destructive/50 bg-destructive/10">
           <AlertCircle className="h-4 w-4" />
           <AlertDescription className="text-xs">{errorMsg}</AlertDescription>
         </Alert>
@@ -321,7 +322,7 @@ export default function ProjectsPage() {
           description="Ask an administrator or project manager to assign you to a project."
         />
       ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           {projects.map((project) => (
             <SectionCard
               key={project.id}
@@ -386,7 +387,7 @@ export default function ProjectsPage() {
                     {project.project_members.map((pm) => (
                       <li
                         key={pm.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-border bg-secondary/30 px-3 py-2 text-xs"
+                        className="glass-subtle flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
                       >
                         <div className="min-w-0">
                           <p className="truncate font-medium text-foreground">

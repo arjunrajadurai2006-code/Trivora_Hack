@@ -38,7 +38,7 @@ class HybridSearchService:
         query_vec, embed_ms = self.embedding_service.embed_query(query)
         pg_vec = vector_to_pg_literal(query_vec)
 
-        candidate_limit = max(top_k * 3, top_k) if (rerank or allowed_project_ids is not None) else top_k
+        candidate_limit = max(top_k * 6, 48) if (rerank or allowed_project_ids is not None) else top_k
         retrieval_start = time.perf_counter()
         rows = await execute_query(
             """

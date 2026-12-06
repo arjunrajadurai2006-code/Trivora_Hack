@@ -1,16 +1,20 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CheckCircle2,
+  Copy,
   Download,
   FileText,
   Filter,
+  FolderUp,
   Loader2,
   Pencil,
   Plus,
   RefreshCw,
   Search,
+  SkipForward,
   Sparkles,
   Trash2,
   UploadCloud,
@@ -40,13 +44,19 @@ import {
 } from '@/components/ui/select';
 import { useAuth } from '@/components/providers/auth-provider';
 import {
-  ALLOWED_DOCUMENT_EXTENSIONS,
   DOCUMENT_CATEGORIES,
-  MAX_DOCUMENT_SIZE_BYTES,
   SUBMISSION_STATUS_META,
   type DocumentCategory,
   type SubmissionStatus,
 } from '@/lib/auth/rbac';
+import {
+  ALLOWED_FILE_INPUT_ACCEPT,
+  buildUploadQueueFromFileList,
+  deriveTitleFromFilename,
+  extractApiError,
+  uploadDocumentToKnowledgeMemory,
+  type UploadQueueItem,
+} from '@/lib/upload';
 import type { ProcessingStatus } from '@/lib/demo-data';
 
 interface ProjectOption {
@@ -112,8 +122,12 @@ export default function LibraryPage() {
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadCategory, setUploadCategory] = useState<DocumentCategory>('Project Report');
   const [uploadSummary, setUploadSummary] = useState('');
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadQueue, setUploadQueue] = useState<UploadQueueItem[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadDialogError, setUploadDialogError] = useState<string | null>(null);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const singleFileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
 
   // Detail & edit modal
   const [selected, setSelected] = useState<DocumentRow | null>(null);
@@ -153,7 +167,11 @@ export default function LibraryPage() {
       const projs: ProjectOption[] = projData.projects ?? [];
       setProjects(projs);
       if (projs.length > 0) {
-        setUploadProjectId((prev) => prev || projs[0].id);
+        setUploadProjectId((prev) =>
+          prev && projs.some((p) => p.id === prev) ? prev : projs[0].id
+        );
+      } else {
+        setUploadProjectId('');
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to load library.');
@@ -176,12 +194,28 @@ export default function LibraryPage() {
       fetch('/api/documents', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          if (d?.documents) setDocuments(d.documents);
+          if (d?.documents) {
+            setDocuments(d.documents);
+            if (selected) {
+              const updated = (d.documents as DocumentRow[]).find((doc) => doc.id === selected.id);
+              if (updated) {
+                setSelected(updated);
+                if (updated.processing_status === 'indexed' && chunks.length === 0) {
+                  fetch(`/api/documents/${updated.id}`, { cache: 'no-store' })
+                    .then((cr) => (cr.ok ? cr.json() : null))
+                    .then((cd) => {
+                      if (cd?.chunks) setChunks(cd.chunks);
+                    })
+                    .catch(() => {});
+                }
+              }
+            }
+          }
         })
         .catch(() => {});
-    }, 4000);
+    }, 2500);
     return () => clearInterval(timer);
-  }, [user, hasPendingIngestion]);
+  }, [user, hasPendingIngestion, selected, chunks.length]);
 
   const openDocument = async (doc: DocumentRow) => {
     setSelected(doc);
@@ -197,7 +231,7 @@ export default function LibraryPage() {
       if (res.ok) {
         setChunks(data.chunks ?? []);
       } else {
-        setErrorMsg(data.error || data.detail || 'Failed to load document records.');
+        setErrorMsg(extractApiError(data, 'Failed to load document records.'));
       }
     } catch {
       setErrorMsg('Unable to load document records.');
@@ -206,47 +240,132 @@ export default function LibraryPage() {
     }
   };
 
-  const handleUpload = async (submissionStatus: 'DRAFT' | 'SUBMITTED') => {
-    if (!uploadFile || !uploadProjectId || !uploadTitle.trim()) {
-      setErrorMsg('Project, title, and file are required to upload.');
+  const handleQueueSelection = (files: FileList | null) => {
+    setUploadDialogError(null);
+    if (!files || files.length === 0) return;
+    const queue = buildUploadQueueFromFileList(files);
+    if (queue.length === 0) {
+      setUploadQueue([]);
+      setUploadDialogError('No files found in the selected folder or file list.');
       return;
     }
-    const ext = uploadFile.name.includes('.') ? `.${uploadFile.name.split('.').pop()?.toLowerCase()}` : '';
-    if (!ALLOWED_DOCUMENT_EXTENSIONS.has(ext)) {
-      setErrorMsg(`Unsupported file format (${ext || 'unknown'}). Allowed: ${Array.from(ALLOWED_DOCUMENT_EXTENSIONS).join(', ')}`);
-      return;
-    }
-    if (uploadFile.size > MAX_DOCUMENT_SIZE_BYTES) {
-      setErrorMsg('File exceeds the 25 MB upload limit.');
-      return;
-    }
-    setUploading(true);
-    setErrorMsg(null);
-    try {
-      const fd = new FormData();
-      fd.append('file', uploadFile);
-      fd.append('projectId', uploadProjectId);
-      fd.append('title', uploadTitle.trim());
-      fd.append('category', uploadCategory);
-      fd.append('summary', uploadSummary.trim());
-      fd.append('submissionStatus', submissionStatus);
-
-      const res = await fetch('/api/documents/upload', {
-        method: 'POST',
-        body: fd,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Upload failed.');
-
+    setUploadQueue(queue);
+    const pendingItems = queue.filter((q) => q.status === 'pending');
+    if (pendingItems.length === 1 && queue.length === 1 && !uploadTitle.trim()) {
+      setUploadTitle(deriveTitleFromFilename(pendingItems[0].file.name));
+    } else if (pendingItems.length > 1) {
       setUploadTitle('');
-      setUploadSummary('');
-      setUploadFile(null);
+    }
+    if (pendingItems.length === 0) {
+      setUploadDialogError(
+        `No supported files selected. Allowed: ${['pdf', 'docx', 'txt', 'md', 'csv', 'json'].join(', ')}.`
+      );
+    }
+  };
+
+  const resetUploadDialog = () => {
+    setUploadQueue([]);
+    setUploadTitle('');
+    setUploadSummary('');
+    setUploadDialogError(null);
+    if (singleFileInputRef.current) singleFileInputRef.current.value = '';
+    if (folderInputRef.current) folderInputRef.current.value = '';
+  };
+
+  const handleUpload = async (submissionStatus: 'DRAFT' | 'SUBMITTED') => {
+    if (!uploadProjectId) {
+      setUploadDialogError('Please select a target project.');
+      return;
+    }
+    const actionable = uploadQueue.filter((q) => q.status === 'pending' || q.status === 'failed');
+    if (actionable.length === 0) {
+      setUploadDialogError('Select at least one valid supported document or folder to upload.');
+      return;
+    }
+
+    const isSingleCustomTitle = uploadQueue.length === 1 && actionable.length === 1;
+    setUploading(true);
+    setUploadDialogError(null);
+    setUploadNotice(null);
+    setErrorMsg(null);
+
+    let uploadedCount = 0;
+    let duplicateCount = 0;
+    let failedCount = 0;
+
+    for (const item of actionable) {
+      setUploadQueue((prev) =>
+        prev.map((q) => (q.id === item.id ? { ...q, status: 'uploading', message: 'Uploading to Knowledge Memory…' } : q))
+      );
+      try {
+        const res = await uploadDocumentToKnowledgeMemory({
+          file: item.file,
+          projectId: uploadProjectId,
+          title: isSingleCustomTitle ? uploadTitle.trim() || item.title : item.title,
+          category: uploadCategory,
+          summary: isSingleCustomTitle ? uploadSummary.trim() : uploadSummary.trim(),
+          submissionStatus,
+          relativePath: item.relativePath,
+          sourcePage: 'library',
+        });
+
+        if (res.duplicate && !res.requeued) {
+          duplicateCount += 1;
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? {
+                    ...q,
+                    status: 'duplicate',
+                    documentId: res.id,
+                    message: res.message || 'Duplicate detected — already indexed in Knowledge Memory.',
+                  }
+                : q
+            )
+          );
+        } else {
+          uploadedCount += 1;
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? {
+                    ...q,
+                    status: 'queued',
+                    documentId: res.id,
+                    message: res.requeued
+                      ? 'Re-queued failed document for indexing.'
+                      : 'Uploaded — processing chunks & embeddings.',
+                  }
+                : q
+            )
+          );
+        }
+      } catch (err) {
+        failedCount += 1;
+        const msg = err instanceof Error ? err.message : 'Upload failed.';
+        setUploadQueue((prev) =>
+          prev.map((q) => (q.id === item.id ? { ...q, status: 'failed', message: msg } : q))
+        );
+      }
+    }
+
+    setUploading(false);
+    await loadLibrary();
+
+    const skippedCount = uploadQueue.filter((q) => q.status === 'skipped').length;
+    const summaryParts: string[] = [];
+    if (uploadedCount > 0) summaryParts.push(`${uploadedCount} uploaded & queued for indexing`);
+    if (duplicateCount > 0) summaryParts.push(`${duplicateCount} duplicate skipped`);
+    if (skippedCount > 0) summaryParts.push(`${skippedCount} unsupported skipped`);
+    if (failedCount > 0) summaryParts.push(`${failedCount} failed`);
+    const summaryText = summaryParts.join(' · ');
+    if (summaryText) setUploadNotice(summaryText);
+
+    if (failedCount === 0 && skippedCount === 0 && duplicateCount === 0 && uploadedCount > 0) {
+      resetUploadDialog();
       setUploadOpen(false);
-      await loadLibrary();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Document upload failed.');
-    } finally {
-      setUploading(false);
+    } else if (failedCount > 0) {
+      setUploadDialogError('One or more files failed to upload. Review details below and retry failed items.');
     }
   };
 
@@ -350,11 +469,12 @@ export default function LibraryPage() {
           content: textContent,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to ingest text.');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(extractApiError(data, 'Failed to ingest text.'));
       if (data.ingestion?.status === 'failed') {
         throw new Error(data.ingestion.error || 'AI ingestion failed.');
       }
+      setUploadNotice(data.ingestion?.message || 'Text queued for Knowledge Memory indexing.');
       setTextTitle('');
       setTextContent('');
       setTextOpen(false);
@@ -371,13 +491,18 @@ export default function LibraryPage() {
     setErrorMsg(null);
     try {
       const res = await fetch(`/api/documents/${docId}/ingest`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Re-processing failed.');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(extractApiError(data, 'Re-processing failed.'));
       if (data.ingestion?.status === 'failed') {
         throw new Error(data.ingestion.error || 'AI ingestion failed.');
       }
+      setSelected((prev) =>
+        prev && prev.id === docId
+          ? { ...prev, processing_status: 'queued', processing_error: null }
+          : prev
+      );
+      setUploadNotice('Document queued for Knowledge Memory re-indexing.');
       await loadLibrary();
-      if (selected) await openDocument(selected);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Re-processing failed.');
     } finally {
@@ -406,8 +531,9 @@ export default function LibraryPage() {
     doc.author_id === user?.id;
 
   return (
-    <div className="mx-auto max-w-7xl">
+    <div className="w-full space-y-5">
       <PageHeader
+        className="mb-0"
         title="Knowledge Library"
         description="Upload, store, search and manage authorized organizational documents in Supabase Storage."
         actions={
@@ -492,20 +618,34 @@ export default function LibraryPage() {
               </DialogContent>
             </Dialog>
 
-            <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
+            <Dialog
+              open={uploadOpen}
+              onOpenChange={(open) => {
+                setUploadOpen(open);
+                if (!open) {
+                  setUploadDialogError(null);
+                }
+              }}
+            >
               <DialogTrigger asChild>
                 <Button size="sm" disabled={projects.length === 0}>
                   <Plus className="mr-2 h-4 w-4" /> Upload document
                 </Button>
               </DialogTrigger>
-            <DialogContent className="max-w-lg">
+            <DialogContent className="max-w-xl">
               <DialogHeader>
                 <DialogTitle>Upload to Knowledge Library</DialogTitle>
                 <DialogDescription>
-                  Files are stored in private Supabase Storage with metadata and review tracking in PostgreSQL.
+                  Upload one or multiple files or an entire folder into central Knowledge Memory and Supabase Storage.
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-4">
+                {uploadDialogError && (
+                  <Alert variant="destructive" className="border-destructive/50 bg-destructive/10">
+                    <AlertCircle className="h-4 w-4" />
+                    <AlertDescription className="text-xs">{uploadDialogError}</AlertDescription>
+                  </Alert>
+                )}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label>Project</Label>
@@ -542,72 +682,173 @@ export default function LibraryPage() {
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="doc-title">Document title</Label>
-                  <Input
-                    id="doc-title"
-                    value={uploadTitle}
-                    onChange={(e) => setUploadTitle(e.target.value)}
-                    placeholder="e.g. Atlas Q4 Service Mesh Design"
-                  />
-                </div>
+                {uploadQueue.filter((q) => q.status !== 'skipped').length <= 1 && (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="doc-title">Document title</Label>
+                      <Input
+                        id="doc-title"
+                        value={uploadTitle}
+                        onChange={(e) => setUploadTitle(e.target.value)}
+                        placeholder="Auto-filled from filename if left blank"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="doc-summary">Summary</Label>
+                      <Textarea
+                        id="doc-summary"
+                        rows={2}
+                        value={uploadSummary}
+                        onChange={(e) => setUploadSummary(e.target.value)}
+                        placeholder="Optional brief description of key findings or decisions…"
+                      />
+                    </div>
+                  </>
+                )}
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="doc-summary">Summary</Label>
-                  <Textarea
-                    id="doc-summary"
-                    rows={3}
-                    value={uploadSummary}
-                    onChange={(e) => setUploadSummary(e.target.value)}
-                    placeholder="Brief description of key findings or decisions…"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="doc-file">File (PDF, DOCX, TXT, MD, CSV, JSON · max 25 MB)</Label>
-                  <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border px-4 py-5 text-center">
+                  <Label htmlFor="doc-file">Files or folder (PDF, DOCX, TXT, MD, CSV, JSON · max 25 MB each)</Label>
+                  <div className="glass-subtle flex flex-col items-center justify-center rounded-xl border-dashed border-[rgba(183,138,232,0.35)] px-4 py-5 text-center transition-colors hover:border-[rgba(35,217,245,0.45)]">
                     <UploadCloud className="h-6 w-6 text-primary" />
-                    <Input
+                    <input
+                      ref={singleFileInputRef}
                       id="doc-file"
                       type="file"
-                      accept=".pdf,.docx,.txt,.md,.csv,.json"
-                      className="mt-3 cursor-pointer text-xs"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0] ?? null;
-                        setUploadFile(f);
-                        if (f && !uploadTitle.trim()) {
-                          setUploadTitle(f.name.replace(/\.[^.]+$/, ''));
+                      multiple
+                      accept={ALLOWED_FILE_INPUT_ACCEPT}
+                      className="sr-only"
+                      onChange={(e) => handleQueueSelection(e.target.files)}
+                    />
+                    <input
+                      ref={(el) => {
+                        folderInputRef.current = el;
+                        if (el) {
+                          el.setAttribute('webkitdirectory', '');
+                          el.setAttribute('directory', '');
                         }
                       }}
+                      id="doc-folder"
+                      type="file"
+                      multiple
+                      className="sr-only"
+                      onChange={(e) => handleQueueSelection(e.target.files)}
                     />
-                    {uploadFile && (
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        Selected: {uploadFile.name} ({(uploadFile.size / 1024).toFixed(1)} KB)
-                      </p>
-                    )}
+                    <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={uploading}
+                        onClick={() => singleFileInputRef.current?.click()}
+                      >
+                        <FileText className="mr-1.5 h-3.5 w-3.5" /> Select file(s)
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={uploading}
+                        onClick={() => folderInputRef.current?.click()}
+                      >
+                        <FolderUp className="mr-1.5 h-3.5 w-3.5" /> Select folder
+                      </Button>
+                    </div>
+                    <p className="mt-2 text-[11px] text-muted-foreground">
+                      Folder uploads scan subfolders automatically and skip unsupported/system files.
+                    </p>
                   </div>
                 </div>
+
+                {uploadQueue.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-border/70 bg-secondary/20 p-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-foreground">
+                        Upload queue ({uploadQueue.length} {uploadQueue.length === 1 ? 'file' : 'files'})
+                      </span>
+                      {!uploading && (
+                        <button
+                          type="button"
+                          onClick={resetUploadDialog}
+                          className="text-[11px] text-muted-foreground hover:text-foreground"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <ul className="max-h-44 space-y-1.5 overflow-y-auto pr-1 text-xs">
+                      {uploadQueue.map((item) => (
+                        <li
+                          key={item.id}
+                          className="flex items-start justify-between gap-2 rounded-lg border border-border/50 bg-background/40 px-2.5 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-medium text-foreground">{item.relativePath}</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {(item.file.size / 1024).toFixed(1)} KB
+                              {item.message ? ` · ${item.message}` : ''}
+                            </p>
+                          </div>
+                          <span className="shrink-0">
+                            {item.status === 'uploading' && (
+                              <Badge variant="outline" className="border-primary/40 text-primary text-[10px]">
+                                <Loader2 className="mr-1 h-3 w-3 animate-spin" /> Uploading
+                              </Badge>
+                            )}
+                            {item.status === 'queued' && (
+                              <Badge variant="outline" className="border-success/40 text-success text-[10px]">
+                                <CheckCircle2 className="mr-1 h-3 w-3" /> Queued
+                              </Badge>
+                            )}
+                            {item.status === 'duplicate' && (
+                              <Badge variant="outline" className="border-accent/40 text-accent text-[10px]">
+                                <Copy className="mr-1 h-3 w-3" /> Duplicate
+                              </Badge>
+                            )}
+                            {item.status === 'skipped' && (
+                              <Badge variant="outline" className="border-warning/40 text-warning text-[10px]">
+                                <SkipForward className="mr-1 h-3 w-3" /> Skipped
+                              </Badge>
+                            )}
+                            {item.status === 'failed' && (
+                              <Badge variant="destructive" className="text-[10px]">
+                                Failed
+                              </Badge>
+                            )}
+                            {item.status === 'pending' && (
+                              <Badge variant="secondary" className="text-[10px]">
+                                Ready
+                              </Badge>
+                            )}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-end gap-2">
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={uploading || !uploadFile}
+                    disabled={uploading || uploadQueue.filter((q) => q.status === 'pending' || q.status === 'failed').length === 0}
                     onClick={() => handleUpload('DRAFT')}
                   >
                     Save as draft
                   </Button>
                   <Button
                     type="button"
-                    disabled={uploading || !uploadFile}
+                    disabled={uploading || uploadQueue.filter((q) => q.status === 'pending' || q.status === 'failed').length === 0}
                     onClick={() => handleUpload('SUBMITTED')}
                   >
                     {uploading ? (
                       <>
                         <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Uploading…
                       </>
+                    ) : uploadQueue.some((q) => q.status === 'failed') ? (
+                      'Retry failed'
                     ) : (
-                      'Upload & submit'
+                      'Upload & index'
                     )}
                   </Button>
                 </div>
@@ -618,14 +859,21 @@ export default function LibraryPage() {
         }
       />
 
+      {uploadNotice && (
+        <Alert className="border-accent/40 bg-accent/10">
+          <CheckCircle2 className="h-4 w-4 text-accent" />
+          <AlertDescription className="text-xs text-foreground">{uploadNotice}</AlertDescription>
+        </Alert>
+      )}
+
       {errorMsg && (
-        <Alert variant="destructive" className="mb-5 border-destructive/50 bg-destructive/10">
+        <Alert variant="destructive" className="border-destructive/50 bg-destructive/10">
           <AlertCircle className="h-4 w-4" />
           <AlertDescription className="text-xs">{errorMsg}</AlertDescription>
         </Alert>
       )}
 
-      <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center">
+      <div className="flex flex-col gap-3 md:flex-row md:items-center">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -635,7 +883,7 @@ export default function LibraryPage() {
             className="pl-9"
           />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Filter className="h-4 w-4 text-muted-foreground" />
           <Select value={category} onValueChange={setCategory}>
             <SelectTrigger className="w-[190px]">
@@ -702,7 +950,7 @@ export default function LibraryPage() {
                     <tr
                       key={d.id}
                       onClick={() => openDocument(d)}
-                      className="cursor-pointer border-b border-border/60 transition-colors last:border-0 hover:bg-secondary/50"
+                      className="cursor-pointer border-b border-[rgba(201,200,221,0.10)] transition-colors last:border-0 hover:bg-[rgba(140,55,182,0.12)]"
                     >
                       <td className="px-5 py-3.5">
                         <div className="flex items-start gap-3">
@@ -777,12 +1025,16 @@ export default function LibraryPage() {
                   <div className="ml-auto flex items-center gap-2">
                     <Button
                       size="sm"
-                      variant="outline"
+                      variant={selected.processing_status === 'failed' ? 'default' : 'outline'}
                       disabled={reprocessing}
                       onClick={() => handleReprocess(selected.id)}
                     >
                       <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${reprocessing ? 'animate-spin' : ''}`} />
-                      {reprocessing ? 'Indexing…' : 'Re-index AI'}
+                      {reprocessing
+                        ? 'Indexing…'
+                        : selected.processing_status === 'failed'
+                          ? 'Retry ingestion'
+                          : 'Re-index AI'}
                     </Button>
                     <Button
                       size="sm"
@@ -906,7 +1158,7 @@ export default function LibraryPage() {
                       {chunks.map((c) => (
                         <li
                           key={c.id}
-                          className="rounded-lg border border-border bg-secondary/30 p-3 text-xs"
+                          className="glass-subtle rounded-xl p-3 text-xs"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <p className="font-medium text-foreground">{c.title}</p>

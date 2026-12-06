@@ -11,10 +11,13 @@ if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
+
+from ai_models.adaption_model import AdaptionProviderError
 
 from api import (
     adaption_routes,
@@ -80,9 +83,28 @@ def create_app() -> FastAPI:
             headers=getattr(exc, "headers", None),
         )
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
+        errors = exc.errors()
+        parts: list[str] = []
+        for err in errors[:3]:
+            loc = ".".join(str(x) for x in err.get("loc", []) if x != "body")
+            msg = str(err.get("msg") or "Invalid input")
+            parts.append(f"{loc}: {msg}" if loc else msg)
+        summary_msg = "; ".join(parts) or "Validation error."
+        return JSONResponse(
+            status_code=422,
+            content={"detail": errors, "error": summary_msg},
+        )
+
     @app.exception_handler(RateLimitExceeded)
     async def rate_limit_handler(_: Request, __: RateLimitExceeded) -> JSONResponse:
         return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded. Please retry later.", "error": "Rate limit exceeded. Please retry later."})
+
+    @app.exception_handler(AdaptionProviderError)
+    async def adaption_provider_handler(_: Request, exc: AdaptionProviderError) -> JSONResponse:
+        msg = str(exc) or "AI provider temporarily unavailable."
+        return JSONResponse(status_code=exc.status_code, content={"detail": msg, "error": msg})
 
     @app.exception_handler(Exception)
     async def safe_unhandled_exception(_: Request, exc: Exception) -> JSONResponse:

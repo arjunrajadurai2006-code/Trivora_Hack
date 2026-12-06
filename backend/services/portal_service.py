@@ -17,6 +17,7 @@ from configuration.settings import Settings, get_settings
 from database.database_helpers import record_audit_log, vector_to_pg_literal
 from database.postgres_connection import execute_query, execute_statement
 from database.supabase_connection import get_supabase_client
+from request_schemas.search_schema import SearchHit
 from services.document_extraction_service import DocumentExtractionService
 from services.embedding_service import EmbeddingService
 from services.forgotten_knowledge_service import ForgottenKnowledgeService
@@ -864,14 +865,22 @@ class PortalService:
 
         rag = RAGAnswerService(self.settings)
         allowed_projects = None if user.app_role == "ADMIN" else list(user.project_ids)
+        supplemental_hits, inventory_context = await self._build_authorized_knowledge_context(
+            user=user,
+            query=question,
+            project_id=project_id,
+        )
         rag_res = await rag.answer_question(
             organization_id=user.organization_id,
             query=question,
             project_id=project_id,
             allowed_project_ids=allowed_projects,
-            top_k=6,
+            top_k=12,
             conversation_summary=summary,
             recent_turns=recent_turns,
+            min_relevance_score=0.12,
+            supplemental_hits=supplemental_hits,
+            inventory_context=inventory_context,
         )
 
         # Resolve project names for UI CitationItem cards
@@ -982,6 +991,168 @@ class PortalService:
                 "follow_ups": follow_ups,
             },
         }
+
+    async def _build_authorized_knowledge_context(
+        self,
+        *,
+        user: AuthenticatedUser,
+        query: str,
+        project_id: UUID | None = None,
+    ) -> tuple[list[SearchHit], str | None]:
+        """Build RBAC-scoped catalog context & representative hits across all stored DB records."""
+        org_id = str(user.organization_id)
+        proj_sql, proj_params = _scope_project_filter(user)
+        pid_str = str(project_id) if project_id else None
+
+        docs = await execute_query(
+            f"""
+            SELECT d.id, d.project_id, COALESCE(p.name, 'Project') AS project_name,
+                   d.filename, COALESCE(d.title, d.filename) AS title,
+                   COALESCE(d.category, 'Project Report') AS category,
+                   COALESCE(d.summary, '') AS summary, d.status, d.created_at,
+                   (SELECT COUNT(*) FROM document_chunks dc WHERE dc.document_id = d.id) AS chunk_count
+            FROM documents d
+            LEFT JOIN projects p ON p.id = d.project_id
+            WHERE d.organization_id = %s
+              AND ({proj_sql.replace('project_id', 'd.project_id')})
+              AND (%s::uuid IS NULL OR d.project_id = %s::uuid)
+            ORDER BY d.created_at DESC
+            LIMIT 60
+            """,
+            (org_id, *proj_params, pid_str, pid_str),
+            organization_id=org_id,
+        )
+        decisions = await execute_query(
+            f"""
+            SELECT dec.id, dec.project_id, dec.document_id, dec.title, dec.summary,
+                   dec.reasoning, dec.decision_maker, COALESCE(p.name, 'Project') AS project_name,
+                   COALESCE(d.filename, dec.title) AS filename
+            FROM decisions dec
+            LEFT JOIN projects p ON p.id = dec.project_id
+            LEFT JOIN documents d ON d.id = dec.document_id
+            WHERE dec.organization_id = %s
+              AND ({proj_sql.replace('project_id', 'dec.project_id')})
+              AND (%s::uuid IS NULL OR dec.project_id = %s::uuid)
+            ORDER BY dec.created_at DESC
+            LIMIT 40
+            """,
+            (org_id, *proj_params, pid_str, pid_str),
+            organization_id=org_id,
+        )
+        events = await execute_query(
+            f"""
+            SELECT ke.id, ke.project_id, ke.document_id, ke.event_type, ke.title,
+                   ke.description, ke.problem_summary, ke.solution_summary,
+                   COALESCE(p.name, 'Project') AS project_name,
+                   COALESCE(d.filename, ke.title) AS filename
+            FROM knowledge_events ke
+            LEFT JOIN projects p ON p.id = ke.project_id
+            LEFT JOIN documents d ON d.id = ke.document_id
+            WHERE ke.organization_id = %s
+              AND ({proj_sql.replace('project_id', 'ke.project_id')})
+              AND (%s::uuid IS NULL OR ke.project_id = %s::uuid)
+            ORDER BY ke.created_at DESC
+            LIMIT 40
+            """,
+            (org_id, *proj_params, pid_str, pid_str),
+            organization_id=org_id,
+        )
+
+        if not docs and not decisions and not events:
+            return [], None
+
+        q_lower = (query or "").lower()
+        q_terms = {t for t in re.findall(r"[a-zA-Z0-9_]{3,}", q_lower)} - {
+            "what", "which", "where", "when", "about", "there", "these", "those",
+            "from", "with", "that", "this", "have", "does", "details", "give",
+            "only", "many", "some", "into", "across", "existing", "stored",
+        }
+        inventory_triggers = {
+            "all", "every", "list", "existing", "records", "documents", "files",
+            "database", "db", "stored", "everything", "overview", "summarize",
+            "summary", "inventory", "decisions", "problems", "solutions", "projects",
+        }
+        is_inventory = bool(q_terms & inventory_triggers) or (len(q_terms) <= 2 and any(w in q_lower for w in ("all", "list", "db", "record", "doc")))
+
+        # Representative chunks across matching or all authorized documents
+        chunk_rows = await execute_query(
+            f"""
+            SELECT DISTINCT ON (dc.document_id)
+                   dc.id AS chunk_id, dc.document_id, dc.project_id,
+                   d.filename, COALESCE(d.title, d.filename) AS doc_title,
+                   COALESCE(d.category, 'Project Report') AS category,
+                   COALESCE(d.summary, '') AS doc_summary,
+                   dc.page_number, dc.section_title, dc.content, d.created_at AS upload_date
+            FROM document_chunks dc
+            JOIN documents d ON d.id = dc.document_id
+            WHERE dc.organization_id = %s
+              AND d.organization_id = %s
+              AND d.status = 'completed'
+              AND ({proj_sql.replace('project_id', 'd.project_id')})
+              AND (%s::uuid IS NULL OR d.project_id = %s::uuid)
+            ORDER BY dc.document_id, dc.chunk_index ASC
+            """,
+            (org_id, org_id, *proj_params, pid_str, pid_str),
+            organization_id=org_id,
+        )
+
+        supplemental_hits: list[SearchHit] = []
+        matched_chunks: list[tuple[int, dict[str, Any]]] = []
+        for ch in chunk_rows:
+            haystack = f"{ch['doc_title']} {ch['filename']} {ch['category']} {ch['doc_summary']} {ch['content']}".lower()
+            term_hits = sum(1 for t in q_terms if t in haystack)
+            if term_hits > 0 or is_inventory:
+                matched_chunks.append((term_hits, ch))
+
+        matched_chunks.sort(key=lambda item: (item[0], str(item[1].get("upload_date") or "")), reverse=True)
+        for term_hits, ch in matched_chunks[:12]:
+            score = round(0.45 + min(0.4, term_hits * 0.12), 4) if term_hits > 0 else 0.35
+            supplemental_hits.append(
+                SearchHit(
+                    chunk_id=UUID(str(ch["chunk_id"])),
+                    document_id=UUID(str(ch["document_id"])),
+                    project_id=UUID(str(ch["project_id"])),
+                    filename=str(ch["filename"]),
+                    page_number=ch.get("page_number"),
+                    section_title=ch.get("section_title") or str(ch["doc_title"]),
+                    content=f"[{ch['doc_title']} | {ch['category']}] {str(ch['content'])[:450]}",
+                    upload_date=ch.get("upload_date"),
+                    vector_score=score,
+                    keyword_score=score,
+                    combined_score=score,
+                )
+            )
+
+        inv_lines: list[str] = [
+            f"Authorized Knowledge Base Summary: {len(docs)} documents, {len(decisions)} decisions, {len(events)} problems/solutions/events."
+        ]
+        if docs:
+            inv_lines.append("Documents:")
+            for d in docs[:35]:
+                summary_snippet = " ".join(str(d.get("summary") or "").split())[:90]
+                inv_lines.append(
+                    f"- [{d['project_name']}] {d['title']} ({d['filename']}, {d['category']}, chunks={int(d.get('chunk_count') or 0)})"
+                    + (f" — {summary_snippet}" if summary_snippet else "")
+                )
+        if decisions:
+            inv_lines.append("Decisions:")
+            for dec in decisions[:20]:
+                dec_sum = " ".join(str(dec.get("summary") or dec.get("reasoning") or "").split())[:100]
+                inv_lines.append(
+                    f"- [{dec['project_name']}] {dec['title']}: {dec_sum} (source={dec['filename']})"
+                )
+        if events:
+            inv_lines.append("Problems, Solutions & Events:")
+            for ev in events[:20]:
+                detail = " ".join(
+                    str(ev.get("solution_summary") or ev.get("problem_summary") or ev.get("description") or "").split()
+                )[:100]
+                inv_lines.append(
+                    f"- [{ev['project_name']}] ({ev['event_type']}) {ev['title']}: {detail} (source={ev['filename']})"
+                )
+
+        inventory_text = "\n".join(inv_lines) if (is_inventory or matched_chunks) else None
+        return supplemental_hits, inventory_text
 
     # ------------------------------------------------------------------
     # Discoveries, Graph, Timeline, Submissions

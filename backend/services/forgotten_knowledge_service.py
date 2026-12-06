@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from datetime import datetime
@@ -219,21 +220,32 @@ class ForgottenKnowledgeService:
         )
         confidence_level = "high" if relevance_score >= 0.78 else ("medium" if relevance_score >= 0.62 else "low")
 
-        # Generate Adaption explanation
-        prompt = (
-            f"Current Issue:\n{issue_text[:1500]}\n\n"
-            f"Historical Project: {historical_project_name or historical_project_id}\n"
-            f"Historical Source: {source_filename or 'Unknown'}\n"
-            f"{wrap_untrusted_context(source_filename or 'historical_record', historical_issue)}\n\n"
-            f"Documented Solution:\n{original_solution or 'Not explicitly separated'}"
-        )
-        explanation_json, inference = await self.router.generate_structured_json(
-            operation="discovery_explanation",
-            prompt=prompt,
-            instructions=_DISCOVERY_EXPLANATION_INSTRUCTIONS,
-            temperature=0.1,
-            max_tokens=700,
-        )
+        # Generate Adaption explanation with deterministic resilience fallback on transient 429/timeout
+        explanation_json: dict[str, Any] = {}
+        model_tag = "pgvector-hybrid-fallback"
+        if self.settings.adaption_api_key:
+            prompt = (
+                f"Current Issue:\n{issue_text[:1500]}\n\n"
+                f"Historical Project: {historical_project_name or historical_project_id}\n"
+                f"Historical Source: {source_filename or 'Unknown'}\n"
+                f"{wrap_untrusted_context(source_filename or 'historical_record', historical_issue)}\n\n"
+                f"Documented Solution:\n{original_solution or 'Not explicitly separated'}"
+            )
+            try:
+                explanation_json, inference = await self.router.generate_structured_json(
+                    operation="discovery_explanation",
+                    prompt=prompt,
+                    instructions=_DISCOVERY_EXPLANATION_INSTRUCTIONS,
+                    temperature=0.1,
+                    max_tokens=700,
+                )
+                model_tag = f"{inference.provider}:{inference.model}"
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Discovery explanation fallback used for %s: %s",
+                    source_filename or historical_document_id,
+                    exc,
+                )
         if explanation_json.get("is_genuinely_relevant") is False:
             return None
 
@@ -269,7 +281,6 @@ class ForgottenKnowledgeService:
                 "project_name": historical_project_name,
             }
         ]
-        model_tag = f"{inference.provider}:{inference.model}"
 
         rows = await execute_query(
             """

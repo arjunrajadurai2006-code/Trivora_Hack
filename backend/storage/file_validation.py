@@ -13,8 +13,11 @@ ALLOWED_MIME_TYPES = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "text/plain",
     "text/markdown",
+    "text/x-markdown",
+    "application/x-markdown",
     "text/csv",
     "application/csv",
+    "application/vnd.ms-excel",
     "application/json",
     "text/json",
     "application/octet-stream",
@@ -42,12 +45,18 @@ def validate_upload_file(
             detail="Filename is required.",
         )
 
-    safe_name = Path(filename).name
+    safe_name = Path(filename.replace("\\", "/")).name.strip()
+    if not safe_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Filename is required.",
+        )
+
     ext = Path(safe_name).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported file extension '{ext}'. Allowed: {sorted(ALLOWED_EXTENSIONS)}",
+            detail=f"Unsupported file extension '{ext or 'none'}'. Allowed: {sorted(ALLOWED_EXTENSIONS)}",
         )
 
     size_bytes = len(payload)
@@ -71,7 +80,7 @@ def validate_upload_file(
             detail=f"Unsupported MIME type '{mime}'.",
         )
 
-    # Magic-byte verification for binary formats
+    # Magic-byte verification for binary formats and null-byte guard for text formats
     if ext == ".pdf" and not payload.lstrip().startswith(b"%PDF"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -81,6 +90,11 @@ def validate_upload_file(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid DOCX archive header.",
+        )
+    if ext in {".txt", ".md", ".csv", ".json"} and b"\x00" in payload[:4096]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"File '{safe_name}' contains binary bytes and is not valid text ({ext}).",
         )
 
     resolved_mime = mime or {

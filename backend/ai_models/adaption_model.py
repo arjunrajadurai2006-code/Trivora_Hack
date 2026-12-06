@@ -80,7 +80,7 @@ class AdaptionInferenceClient:
             api_key=api_key,
             base_url=self.settings.adaption_base_url,
             timeout=httpx.Timeout(float(self.settings.request_timeout_seconds)),
-            max_retries=2,
+            max_retries=0,
         )
 
     def build_sync_client(self) -> Adaption:
@@ -89,7 +89,7 @@ class AdaptionInferenceClient:
             api_key=api_key,
             base_url=self.settings.adaption_base_url,
             timeout=httpx.Timeout(float(self.settings.request_timeout_seconds)),
-            max_retries=2,
+            max_retries=0,
         )
 
     async def generate_response(
